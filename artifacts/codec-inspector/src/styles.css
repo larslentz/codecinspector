@@ -25,9 +25,9 @@ progress{width:240px;height:12px;accent-color:var(--accent)}#status{min-width:12
 .note{color:var(--soft);font-size:13px;margin:6px 0}
 .legend i{display:inline-block;width:14px;height:10px;background:var(--region);border-radius:2px;margin-right:6px}
 /* Playback and indicators stay on screen together, where the window is big enough to spare the room. */
-@media(min-width:800px) and (min-height:560px){#dock{position:sticky;top:0;bottom:0;z-index:5;background:var(--bg)}#dock .panel{margin-bottom:6px;padding:10px 16px}}
+@media(min-width:800px) and (min-height:700px){#dock{position:sticky;top:0;bottom:0;z-index:5;background:var(--bg)}#dock .panel{margin-bottom:6px;padding:10px 16px}}
 #panel-status{margin:0 0 6px;font-weight:600}.meters{display:grid;grid-template-columns:auto minmax(150px,1fr) minmax(180px,1.3fr);gap:8px 28px;align-items:start}@media(max-width:700px){.meters{grid-template-columns:1fr}}
-.meter{display:flex;flex-direction:column;gap:4px;font-size:13px}.meter-name{color:var(--soft)}.meter small{color:var(--soft);font-size:12px}
+.meter{display:flex;flex-direction:column;gap:4px;font-size:13px}.meter-help{max-width:300px}.meter-name{color:var(--soft)}.meter small{color:var(--soft);font-size:12px}
 .light{display:inline-block;width:12px;height:12px;border:1px solid #9ba3a1;border-radius:50%;background:#e4e5e1;padding:0;flex:none}.light.main{width:20px;height:20px}
 .light.on,button.light.on:hover{background:#f08c00;border-color:#a96b08;box-shadow:0 0 7px #f0a020}
 .masking,#mask-bands,#mask-bands span,.over-head{display:flex;align-items:center;gap:6px}#mask-bands{gap:14px;margin-left:8px}#mask-bands>div{display:flex;flex-direction:column;align-items:center;gap:2px}
@@ -42,6 +42,7 @@ progress{width:240px;height:12px;accent-color:var(--accent)}#status{min-width:12
 .lane-name[aria-pressed=true]{font-weight:700}
 .track{position:relative;flex:1;height:64px;cursor:text;touch-action:none;overflow:hidden}
 .track canvas{width:100%;height:100%;display:block}
+.track canvas.overs{position:absolute;left:0;bottom:0;height:8px;pointer-events:none}.legend i.over{background:#f08c00;margin-left:14px}
 .cursor{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--ink);pointer-events:none;opacity:.25}.lane.active .cursor{opacity:1}
 .mark{position:absolute;top:4px;bottom:4px;padding:0 3px;border:1px solid var(--region);border-radius:3px;background:rgba(113,130,173,.38);font-size:11px;white-space:nowrap;overflow:hidden;text-align:left;cursor:pointer}
 .mark.selected{border-color:var(--ink);border-width:2px}

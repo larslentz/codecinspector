@@ -193,6 +193,8 @@ function renderLanes() {
     const canvas = el('canvas'), cursor = el('div', { className: 'cursor' });
     const track = el('div', { className: 'track' }, canvas);
     const regions = state.results[codec].regions;
+    const overloads = regions.filter((r) => r.type === 'overload'); // regions are in time order
+    const overload = overloads[0];
     // Shorter marks go on top so none is hidden.
     for (const r of [...regions].sort((a, b) => b.end - b.start - (a.end - a.start))) {
       const mark = el('button', { className: 'mark', textContent: headline(r), title: `${headline(r)} · ${clock(r.start)}–${clock(r.end)}` });
@@ -207,13 +209,20 @@ function renderLanes() {
       track.append(mark);
     }
     if (!regions.length) track.append(el('span', { className: 'lane-empty', textContent: 'No regions flagged for this codec' }));
+    if (overload) track.append(el('canvas', { className: 'overs' }));
     track.append(cursor);
     drag(track, codec);
     const name = el('button', { className: 'lane-name', textContent: codecLabel(codec) });
     name.onclick = () => { const at = player.position(); if (player.playing) playAt(codec, at); else { player.codec = codec; player.loop = null; renderTransport(); } };
-    const overload = regions.find((r) => r.type === 'overload'); // regions are in time order
     const status = el(overload ? 'button' : 'span', { className: `lane-status${overload ? ' over' : ''}`, textContent: overload ? 'Possible overload' : 'Clear' });
-    if (overload) { status.title = 'Play the first possible overload'; status.onclick = () => playRegion(overload); }
+    if (overload) {
+      status.title = 'Play a possible overload. Click again for the next one.';
+      // After the last one, or when something else was selected, start again at the first.
+      status.onclick = () => {
+        const at = state.unplayed ? -1 : overloads.findIndex((r) => r.key === state.selected?.key);
+        playRegion(overloads[(at + 1) % overloads.length]);
+      };
+    }
     const lane = el('div', { className: 'lane' }, el('div', { className: 'lane-head' }, name, status), track);
     lane.dataset.codec = codec;
     return lane;
@@ -225,7 +234,7 @@ function drawWaveforms() {
   const peaks = state.peaks;
   if (!peaks) return;
   const count = peaks.length / 2;
-  for (const canvas of $('lanes').querySelectorAll('canvas')) {
+  for (const canvas of $('lanes').querySelectorAll('canvas:not(.overs)')) {
     const width = (canvas.width = canvas.clientWidth || 900), height = (canvas.height = 64);
     const g = canvas.getContext('2d');
     g.fillStyle = '#9aa8a6';
@@ -236,6 +245,19 @@ function drawWaveforms() {
       }
       const top = height / 2 - Math.min(1, hi) * 30;
       g.fillRect(x, top, 1, Math.max(1, height / 2 - Math.max(-1, lo) * 30 - top));
+    }
+  }
+  drawOvers();
+}
+
+function drawOvers() {
+  for (const canvas of $('lanes').querySelectorAll('canvas.overs')) {
+    const width = (canvas.width = canvas.clientWidth || 900), height = (canvas.height = 8);
+    const g = canvas.getContext('2d'), { frames } = state.info;
+    g.fillStyle = '#f08c00';
+    for (const r of state.results[canvas.closest('.lane').dataset.codec].regions) {
+      if (r.type !== 'overload') continue;
+      for (const m of r.marks) g.fillRect((m.start / frames) * width, 0, Math.max(2, ((m.end - m.start) / frames) * width), height);
     }
   }
 }
