@@ -42,3 +42,5 @@ progress{width:240px;accent-color:var(--accent)}#errors{color:#7a4d12;margin:8px
 footer{color:var(--soft);font-size:13px;margin-top:8px}
 table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 #developer section{overflow-x:auto}
+#codec-guide{margin-top:14px;overflow-x:auto}#codec-guide th[scope=row]{font-weight:600;white-space:nowrap}#codec-guide td,#codec-guide th{padding:7px 10px}
+#results:not([hidden])~#codec-guide{display:none} /* opening page only */
