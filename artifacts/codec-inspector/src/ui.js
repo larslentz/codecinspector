@@ -55,7 +55,7 @@ function reset() {
   decoder = null; state.running = null; pending.clear();
   if (player.store) player.store.dead = true;
   player.reset();
-  Object.assign(state, { info: null, peaks: null, codecs: [], results: {}, selected: null, abx: {}, abxLive: null });
+  Object.assign(state, { info: null, peaks: null, codecs: [], results: {}, selected: null, listed: null, abx: {}, abxLive: null });
   $('results').hidden = true; $('errors').textContent = ''; $('status').textContent = '';
 }
 
@@ -126,6 +126,7 @@ function wantedRanges() {
 function playRegion(r) {
   if (state.selected?.key !== r.key) endAbx();
   state.selected = r;
+  state.unplayed = false;
   if (!state.abxLive) player.version = 'codec';
   player.loopOn = true;
   const loop = loopFor(r);
@@ -141,7 +142,7 @@ function step(direction) {
   if (!list?.length) return;
   const i = state.selected?.codec === player.codec ? list.findIndex((r) => r.key === state.selected.key) : -1;
   let next;
-  if (i >= 0) next = list[i + direction];
+  if (i >= 0) next = state.unplayed ? list[i] : list[i + direction]; // a region only shown so far is played first
   else {
     const at = player.position();
     next = direction > 0 ? list.find((r) => r.start >= at) : [...list].reverse().find((r) => r.start < at);
@@ -158,7 +159,9 @@ const clock = (samples, fs = state.info.sampleRate) => {
 function renderAll() {
   $('track').textContent = state.file.name;
   $('source-over').hidden = !state.codecs.some((c) => state.results[c].sourceOvers.length);
-  renderLanes(); renderList(); renderSelection(); renderTransport(); renderDeveloper();
+  renderLanes();
+  state.listed = null; // rebuild the list and detail panel for the selected codec
+  renderTransport(); renderDeveloper();
 }
 
 function renderLanes() {
@@ -227,7 +230,9 @@ function drag(surface, codec) {
 
 function renderList() {
   const items = [];
-  const regions = allRegions().sort((a, b) => a.start - b.start || a.codec.localeCompare(b.codec));
+  const codec = (state.listed = player.codec);
+  $('list-title').textContent = codec ? `Regions · ${codecLabel(codec)}` : 'Regions';
+  const regions = state.results[codec]?.regions || [];
   for (const r of regions) {
     const c = codecById(r.codec);
     const item = el('button', { className: 'item' },
@@ -238,15 +243,17 @@ function renderList() {
     item.onclick = () => playRegion(r);
     items.push(item);
   }
-  for (const codec of state.codecs) if (!state.results[codec].regions.length)
-    items.push(el('p', { className: 'note', textContent: `${codecLabel(codec)}: No regions flagged for this codec` }));
+  if (!regions.length) items.push(el('p', { className: 'note', textContent: 'No regions flagged for this codec' }));
   $('list').replaceChildren(...items);
+  $('list').scrollTop = 0;
 }
 
 function renderSelection() {
   const r = state.selected;
   for (const n of document.querySelectorAll('[data-key]')) n.classList.toggle('selected', n.dataset.key === r?.key);
   $('detail-empty').hidden = !!r; $('detail-body').hidden = !r;
+  $('detail-heading').textContent = player.codec ? `Where to listen · ${codecLabel(player.codec)}` : 'Where to listen';
+  $('detail-empty').textContent = 'No regions flagged for this codec';
   if (r) {
     $('detail-title').textContent = `${codecLabel(r.codec)} · ${clock(r.start)} – ${clock(r.end)} · ${DESCRIPTIONS[r.type]}${r.sourceOver ? ' · Also present in your original' : ''}`;
     drawMap();
@@ -285,7 +292,22 @@ function drawMap() {
   if (player.codec === r.codec && pos >= a && pos <= b) { g.fillStyle = '#1f2a2e'; g.fillRect(x(pos), top, 2, height); }
 }
 
+// The region list and detail panel follow the codec selected in the waveforms.
+function followCodec() {
+  if (!state.info || state.listed === player.codec) return;
+  renderList();
+  if (state.selected?.codec !== player.codec) {
+    endAbx();
+    // Show this codec's region closest to the cursor, without starting playback.
+    const at = player.position(), away = (r) => Math.max(r.start - at, at - r.end, 0);
+    state.selected = [...(state.results[player.codec]?.regions || [])].sort((a, b) => away(a) - away(b))[0] || null;
+    state.unplayed = true;
+  }
+  renderSelection();
+}
+
 function renderTransport() {
+  followCodec();
   $('play').textContent = player.playing ? 'Pause' : 'Play';
   $('loop').textContent = player.loopOn ? 'Loop on' : 'Loop off';
   $('loop').setAttribute('aria-pressed', player.loopOn);
