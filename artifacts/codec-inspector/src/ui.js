@@ -8,7 +8,7 @@ import { runUiTests } from './selftest.js';
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
 const DEFAULTS = ['mp3-128', 'mp3-320', 'aac-256', 'opus-160'];
-const TAIL = 0.3, AFTER = 3, MAX_CLIP = 30;
+const TAIL = 1, AFTER = 3, MAX_CLIP = 30;
 
 const state = { file: null, info: null, peaks: null, codecs: [], results: {}, selected: null, abx: {}, running: null };
 const player = new Player(renderTransport);
@@ -176,8 +176,10 @@ function renderLanes() {
       const mark = el('button', { className: 'mark', textContent: 'Worth a listen', title: `Worth a listen · ${clock(r.start)}–${clock(r.end)}` });
       mark.dataset.key = r.key;
       mark.setAttribute('aria-label', `Worth a listen, ${DESCRIPTIONS[r.type]}, ${clock(r.start)} to ${clock(r.end)}`);
-      mark.style.left = `min(${(100 * r.start) / frames}%, calc(100% - 6px))`;
-      mark.style.width = `${(100 * (r.end - r.start)) / frames}%`;
+      // Short regions get a minimum size, centred on their true time so the cursor crosses the box.
+      const width = `max(10px, ${(100 * (r.end - r.start)) / frames}%)`;
+      mark.style.width = width;
+      mark.style.left = `clamp(0px, calc(${(50 * (r.start + r.end)) / frames}% - ${width} / 2), calc(100% - ${width}))`;
       mark.onpointerdown = (e) => e.stopPropagation();
       mark.onclick = () => playRegion(r);
       track.append(mark);
