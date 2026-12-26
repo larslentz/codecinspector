@@ -445,7 +445,14 @@ function chooseFile(file) {
   $('file-name').textContent = file.name;
 }
 $('codecs').append(...CODECS.map((c) => el('label', {}, el('input', { type: 'checkbox', value: c.id, checked: DEFAULTS.includes(c.id) }), ` ${c.name} ${c.bitrate}`)));
-$('file').onchange = (e) => chooseFile(e.target.files[0]);
+$('file').onchange = (e) => {
+  const input = e.currentTarget;
+  const file = input.files?.[0];
+  // Clear the native picker after retaining the File object. This makes choosing
+  // the same WAV again fire `change` in Chrome and Edge.
+  input.value = '';
+  chooseFile(file);
+};
 for (const type of ['dragenter', 'dragover', 'dragleave', 'drop'])
   $('drop').addEventListener(type, (e) => {
     e.preventDefault();
