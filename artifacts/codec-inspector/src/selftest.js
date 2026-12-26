@@ -114,6 +114,25 @@ export async function runWorkerTests(engine, report, status) {
     row('Lost bandwidth above 15 kHz', 'no artifact regions', `${m.artifacts} artifact regions`, m.artifacts === 0);
   });
 
+  await guard('Stereo level invariance', 'median NMR spread ≤ 1.5 dB; no overload at -5 or -10 dB', async () => {
+    const left = pink(FS * SECONDS, 31), right = pink(FS * SECONDS, 97);
+    const levels = [];
+    for (const db of [0, -5, -10]) {
+      const gain = 10 ** (db / 20);
+      const file = new File([writeWav([left.map((v) => v * gain), right.map((v) => v * gain)], FS)], `level-${db}.wav`);
+      const info = await parseWav(file);
+      const result = await analyzeCodec(engine, file, info, codecById('mp3-128'));
+      const sorted = [...result.frameNmr.slice(3, -3)].sort((a, b) => a - b), mid = sorted.length >> 1;
+      const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      const overloads = result.regions.filter((r) => r.type === 'overload').length;
+      levels.push({ db, median, overloads });
+    }
+    const spread = Math.max(...levels.map((x) => x.median)) - Math.min(...levels.map((x) => x.median));
+    const lowerNoOverload = levels.slice(1).every((x) => x.overloads === 0);
+    const measured = `${levels.map((x) => `${x.db} dB: ${x.median.toFixed(2)} dB median, ${x.overloads} overloads`).join('; ')}; spread ${spread.toFixed(2)} dB`;
+    row('Stereo level invariance', 'median NMR spread ≤ 1.5 dB; no overload at -5 or -10 dB', measured, spread <= 1.5 && lowerNoOverload);
+  });
+
   await guard('20-minute stereo file', 'completes', async () => {
     status('Testing a 20-minute stereo file');
     const started = performance.now();

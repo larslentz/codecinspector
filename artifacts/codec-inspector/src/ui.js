@@ -166,6 +166,11 @@ const clock = (samples, fs = state.info.sampleRate) => {
   const hundredths = Math.round((samples / fs) * 100);
   return `${Math.floor(hundredths / 6000)}:${((hundredths % 6000) / 100).toFixed(2).padStart(5, '0')}`;
 };
+const REGION_GUIDANCE = {
+  overload: 'Lowering the output level may help.',
+  artifact: "Caused by the codec's data limit, not by your level. Lowering the level will not help. Try a higher bitrate.",
+  attack: 'Caused by the codec, not by your level.',
+};
 
 function renderAll() {
   $('track').textContent = state.file.name;
@@ -251,7 +256,8 @@ function renderList() {
     const item = el('button', { className: 'item' },
       el('span', { className: 'mono', textContent: `${clock(r.start)} – ${clock(r.end)}` }),
       el('span', { textContent: `${c.name} ${c.bitrate} · ${DESCRIPTIONS[r.type]}` }),
-      el('small', { textContent: `${headline(r)}${r.sourceOver ? ' · Also present in your original' : ''}` }));
+      el('small', { textContent: `${headline(r)}${r.sourceOver ? ' · Also present in your original' : ''}` }),
+      el('small', { className: 'region-guidance', textContent: REGION_GUIDANCE[r.type] }));
     item.dataset.key = r.key;
     item.onclick = () => playRegion(r);
     items.push(item);
@@ -278,6 +284,7 @@ function renderSelection() {
   $('detail-empty').textContent = 'No regions flagged for this codec';
   if (r) {
     $('detail-title').textContent = `${codecLabel(r.codec)} · ${clock(r.start)} – ${clock(r.end)} · ${DESCRIPTIONS[r.type]}${r.spots ? ' · Throughout this section' : ''}${r.sourceOver ? ' · Also present in your original' : ''}`;
+    $('detail-advice').textContent = REGION_GUIDANCE[r.type];
     drawMap();
   }
   renderAbx();
