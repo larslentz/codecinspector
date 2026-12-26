@@ -16,14 +16,24 @@ export function buildCsv(rows) {
 
 // fontCss carries the embedded @font-face rules, so the report looks the same on any computer.
 export function buildHtml(title, rows, empty, fontCss = '') {
+  const groups = new Map();
+  for (const row of rows) {
+    const label = `${row[2]} · ${row[3]}`;
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(row);
+  }
+  const table = (items) => `<table><thead><tr><th>Start</th><th>End</th><th>Description</th><th>ABX result</th></tr></thead><tbody>
+${items.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[4])}</td><td>${esc(r[5])}</td></tr>`).join('\n')}
+</tbody></table>`;
+  const sections = [...groups].map(([label, items]) => `<section class="codec-group"><h2>${esc(label)}</h2>${table(items)}</section>`).join('\n');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
 ${fontCss}
 body{font:14px/1.5 Figtree,system-ui,sans-serif;color:#1f2a2e;margin:32px}table{border-collapse:collapse;width:100%}
-th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #ccd3d6}td:nth-child(-n+2){font-family:'Space Mono',monospace}</style></head><body>
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #ccd3d6}td:nth-child(-n+2){font-family:'Space Mono',monospace}
+.codec-group{margin:24px 0 30px}.codec-group h2,.codec-empty h2{font-size:18px;padding-bottom:6px;border-bottom:2px solid #7182ad}.codec-group table{margin-top:8px}
+@media print{.codec-group h2,.codec-empty h2{break-after:avoid}}</style></head><body>
 <h1>${esc(title)}</h1><p>${esc(DISCLAIMER)}</p>
-<table><thead><tr>${HEADERS.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
-${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('\n')}
-</tbody></table>
-${empty.map((label) => `<p>${esc(label)}: No regions flagged for this codec</p>`).join('\n')}
+${sections}
+${empty.length ? `<section class="codec-empty"><h2>No regions flagged</h2><ul>${empty.map((label) => `<li>${esc(label)}</li>`).join('\n')}</ul></section>` : ''}
 </body></html>`;
 }
