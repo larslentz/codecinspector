@@ -24,6 +24,17 @@ fieldset{border:0;padding:0;margin:14px 0 4px;display:flex;flex-wrap:wrap;gap:8p
 progress{width:240px;height:12px;accent-color:var(--accent)}#status{min-width:12ch}#errors{color:#7a4d12;margin:8px 0 0;padding-left:18px}#errors:empty{display:none}
 .note{color:var(--soft);font-size:13px;margin:6px 0}
 .legend i{display:inline-block;width:14px;height:10px;background:var(--region);border-radius:2px;margin-right:6px}
+/* Playback and indicators stay on screen together, where the window is big enough to spare the room. */
+@media(min-width:800px) and (min-height:560px){#dock{position:sticky;top:0;bottom:0;z-index:5;background:var(--bg)}#dock .panel{margin-bottom:6px;padding:10px 16px}}
+#panel-status{margin:0 0 6px;font-weight:600}.meters{display:grid;grid-template-columns:auto minmax(150px,1fr) minmax(180px,1.3fr);gap:8px 28px;align-items:start}@media(max-width:700px){.meters{grid-template-columns:1fr}}
+.meter{display:flex;flex-direction:column;gap:4px;font-size:13px}.meter-name{color:var(--soft)}.meter small{color:var(--soft);font-size:12px}
+.light{display:inline-block;width:12px;height:12px;border:1px solid #9ba3a1;border-radius:50%;background:#e4e5e1;padding:0;flex:none}.light.main{width:20px;height:20px}
+.light.on,button.light.on:hover{background:#f08c00;border-color:#a96b08;box-shadow:0 0 7px #f0a020}
+.masking,#mask-bands,#mask-bands span,.over-head{display:flex;align-items:center;gap:6px}#mask-bands{gap:14px;margin-left:8px}#mask-bands>div{display:flex;flex-direction:column;align-items:center;gap:2px}
+.bar{display:block;height:8px;background:#e4e5e1;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#f08c00}.bar.level{flex:1;position:relative}.bar.level i{background:var(--accent)}
+#input-meter div{display:flex;align-items:center;gap:8px}#input-meter small{width:34px}
+.lane-head{width:130px;flex:none;align-self:center;display:flex;flex-direction:column;align-items:flex-start}
+.lane-status{font-size:11px;padding:1px 6px;color:var(--soft)}button.lane-status.over{color:#81520a;border-color:#d99a2b;background:#fdf0d5}
 #scrub{position:relative;height:14px;margin-left:130px;cursor:ew-resize;touch-action:none;border-bottom:1px solid var(--line)}
 #grip{position:absolute;top:1px;width:12px;height:12px;margin-left:-6px;background:var(--ink);clip-path:polygon(0 0,100% 0,50% 100%)}
 .lane{display:flex;border-bottom:1px solid var(--line)}

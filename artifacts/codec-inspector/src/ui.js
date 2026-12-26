@@ -4,13 +4,14 @@ import { DESCRIPTIONS, SETTINGS } from './detect.js';
 import { Player, ClipStore, MEMORY_LIMIT } from './player.js';
 import { buildCsv, buildHtml, reportName, DISCLAIMER } from './report.js';
 import { runUiTests } from './selftest.js';
+import { createPanel } from './panel.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
 const DEFAULTS = ['mp3-128', 'mp3-320', 'aac-256', 'opus-160'];
 const TAIL = 1, AFTER = 3, MAX_CLIP = 30;
 
-const state = { file: null, info: null, peaks: null, codecs: [], results: {}, selected: null, abx: {}, running: null };
+const state = { file: null, info: null, peaks: null, levels: null, checked: [], safe: {}, codecs: [], results: {}, selected: null, abx: {}, running: null };
 const player = new Player(renderTransport);
 
 // ---------- workers ----------
@@ -49,6 +50,8 @@ function requestClip(codec, from, to) {
   });
 }
 
+const panel = createPanel({ state, player, startWorker });
+
 // ---------- analysis ----------
 let engineReady = false;
 function reset() {
@@ -56,7 +59,8 @@ function reset() {
   decoder = null; state.running = null; pending.clear();
   if (player.store) player.store.dead = true;
   player.reset();
-  Object.assign(state, { info: null, peaks: null, codecs: [], results: {}, selected: null, listed: null, abx: {}, abxLive: null });
+  panel.reset();
+  Object.assign(state, { info: null, peaks: null, levels: null, checked: [], safe: {}, safeError: false, codecs: [], results: {}, selected: null, listed: null, abx: {}, abxLive: null });
   $('results').hidden = true; $('errors').textContent = ''; $('status').textContent = '';
 }
 
@@ -69,6 +73,7 @@ function setRunning(on) {
 async function analyze(file, codecs) {
   reset();
   state.file = file;
+  state.checked = [...codecs];
   setRunning(true);
   $('progress').removeAttribute('value');
   $('status').textContent = 'Reading the file';
@@ -81,7 +86,7 @@ async function analyze(file, codecs) {
     worker.onerror = (e) => { $('errors').append(el('li', { textContent: 'The analysis stopped unexpectedly. The file may be too large for this computer’s memory.' })); console.error(e.message); finish(''); };
     worker.onmessage = ({ data }) => {
       if (data.type === 'info') {
-        state.info = data.info; state.peaks = data.peaks;
+        state.info = data.info; state.peaks = data.peaks; state.levels = data.levels;
         player.load(data.info, new ClipStore(requestClip, wantedRanges, data.info.channels));
       } else if (data.type === 'progress') {
         $('progress').value = data.value; $('status').textContent = `Analyzing ${codecLabel(data.codec)}`;
@@ -139,12 +144,14 @@ function playRegion(r) {
   state.unplayed = false;
   if (!state.abxLive) player.version = 'codec';
   player.loopOn = true;
+  panel.resetHolds();
   const loop = loopFor(r);
   player.playFrom(r.codec, loop.a, loop);
   renderSelection();
 }
 function playAt(codec, pos) {
   endAbx();
+  panel.resetHolds();
   player.playFrom(codec, pos, null);
 }
 function step(direction) {
@@ -204,7 +211,10 @@ function renderLanes() {
     drag(track, codec);
     const name = el('button', { className: 'lane-name', textContent: codecLabel(codec) });
     name.onclick = () => { const at = player.position(); if (player.playing) playAt(codec, at); else { player.codec = codec; player.loop = null; renderTransport(); } };
-    const lane = el('div', { className: 'lane' }, name, track);
+    const overload = regions.find((r) => r.type === 'overload'); // regions are in time order
+    const status = el(overload ? 'button' : 'span', { className: `lane-status${overload ? ' over' : ''}`, textContent: overload ? 'Possible overload' : 'Clear' });
+    if (overload) { status.title = 'Play the first possible overload'; status.onclick = () => playRegion(overload); }
+    const lane = el('div', { className: 'lane' }, el('div', { className: 'lane-head' }, name, status), track);
     lane.dataset.codec = codec;
     return lane;
   }));
@@ -237,6 +247,7 @@ function drag(surface, codec) {
     const target = codec || player.codec;
     const at = (ev) => { const box = surface.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (ev.clientX - box.left) / box.width)) * (state.info.frames - 1)); };
     endAbx();
+    panel.resetHolds();
     player.halt(); player.codec = target; player.loop = null; player.cursor = at(e);
     surface.setPointerCapture(e.pointerId);
     renderTransport();
@@ -351,7 +362,7 @@ function renderTransport() {
   for (const lane of $('lanes').children) {
     const on = lane.dataset.codec === player.codec;
     lane.classList.toggle('active', on);
-    lane.firstChild.setAttribute('aria-pressed', on);
+    lane.querySelector('.lane-name').setAttribute('aria-pressed', on);
   }
   if (player.error) $('status').textContent = 'That audio could not be prepared.';
 }
@@ -394,6 +405,7 @@ function frame() {
     $('time').textContent = `${clock(pos)} / ${clock(state.info.frames)}`;
     if (state.selected) drawMap();
     updateDistortionIndicator(pos);
+    panel.update(pos);
   }
   requestAnimationFrame(frame);
 }
@@ -490,7 +502,7 @@ async function selfTest() {
     worker.postMessage({ type: 'selftest' });
   });
   try {
-    await runUiTests({ state, player, analyze, exportCsv, exportHtml, playRegion, abxResult }, report, status);
+    await runUiTests({ state, player, analyze, exportCsv, exportHtml, playRegion, playAt, abxResult }, report, status);
   } catch (e) {
     report({ name: 'Listener tests', expected: 'run', measured: e.message, pass: false });
   }

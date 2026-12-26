@@ -42,6 +42,7 @@
       <div id="lanes"></div>
     </section>
 
+    <div id="dock">
     <section class="panel transport">
       <div class="row">
         <button id="prev" title="Previous (P)">Previous</button>
@@ -70,6 +71,36 @@
       </div>
       <p id="diff-note" class="note" hidden>Hearing this does not prove it is audible in the mix</p>
     </section>
+
+    <section class="panel" id="indicators" aria-label="Live indicators">
+      <p id="panel-status" role="status">Ready</p>
+      <div class="meters">
+        <div class="meter">
+          <span class="meter-name">Masking</span>
+          <div class="masking">
+            <i id="mask-main" class="light main" role="img"></i>
+            <div id="mask-bands"><div><span></span><small>Low</small></div><div><span></span><small>Mid</small></div><div><span></span><small>High</small></div></div>
+          </div>
+        </div>
+        <div class="meter">
+          <span class="meter-name">Overs</span>
+          <div class="over-head"><button id="over-light" class="light main" type="button"></button><span id="over-text">No over</span></div>
+          <span class="bar"><i id="over-bar"></i></span>
+          <small id="over-source" hidden>Also present in your original</small>
+        </div>
+        <div class="meter">
+          <span class="meter-name">Original level</span>
+          <div id="input-meter"></div>
+        </div>
+      </div>
+      <div class="row" id="safe-row" hidden>
+        <button id="safe" type="button">Find safe level</button>
+        <span id="safe-result" role="status"></span>
+        <strong id="safe-all" hidden></strong>
+      </div>
+    </section>
+
+    </div>
 
     <div class="columns">
       <section class="panel">

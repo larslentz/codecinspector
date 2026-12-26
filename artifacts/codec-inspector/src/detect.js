@@ -17,6 +17,24 @@ export const DESCRIPTIONS = {
 const LAMP_FULL_DB = { artifact: 12, overload: 3, attack: 12 };
 const lamp = (type, excess) => Math.max(0, Math.min(1, excess / LAMP_FULL_DB[type]));
 const tables = new Map();
+// The nine masking lights: equal-width Bark ranges from 80 Hz to 16 kHz.
+const bark = (f) => 7 * Math.asinh(f / 650);
+const LIGHT_LOW = bark(80), LIGHT_STEP = (bark(16000) - LIGHT_LOW) / 9;
+export const LIGHT_EDGES_HZ = Array.from({ length: 10 }, (_, i) => 650 * Math.sinh((LIGHT_LOW + i * LIGHT_STEP) / 7));
+
+export function truePeak(a, from, to) {
+  let peak = 0;
+  for (let j = from; j < to; j++) {
+    const s = Math.abs(a[j]);
+    if (s > peak) peak = s;
+    for (const h of TP_PHASES) {
+      let v = 0;
+      for (let k = 0; k < 2 * TP_HALF; k++) { const m = j - TP_HALF + 1 + k; if (m >= 0 && m < a.length) v += a[m] * h[k]; }
+      if (Math.abs(v) > peak) peak = Math.abs(v);
+    }
+  }
+  return peak;
+}
 const db10 = (v) => 10 * Math.log10(Math.max(v, 1e-30));
 
 const CUTOFF_DROP_DB = 3, CUTOFF_TOP_HZ = 18000;
@@ -78,6 +96,7 @@ export function makeDetector(fs, channels) {
   const win = Math.round(SETTINGS.overWindowSeconds * fs);
   let nextWindow = 0;
   const overSpans = [], sourceOvers = [];
+  const overDb = [], sourceOver50 = []; // per 50 ms window: decoded dB over full scale, and whether the original is over
   const five = Math.round(SETTINGS.onsetWindowSeconds * fs), twenty = Math.round(SETTINGS.onsetHistorySeconds * fs);
   const step = Math.max(1, Math.round(fs / 2000)), rise = 10 ** (SETTINGS.onsetRiseDb / 10);
   let nextOnset = Array(channels).fill(twenty);
@@ -100,21 +119,6 @@ export function makeDetector(fs, channels) {
     }
   }
 
-  function truePeak(a, from, to) {
-    let peak = 0;
-    for (let i = from; i < to; i++) {
-      const j = i - base;
-      const s = Math.abs(a[j]);
-      if (s > peak) peak = s;
-      for (const h of TP_PHASES) {
-        let v = 0;
-        for (let k = 0; k < 2 * TP_HALF; k++) { const m = j - TP_HALF + 1 + k; if (m >= 0 && m < a.length) v += a[m] * h[k]; }
-        if (Math.abs(v) > peak) peak = Math.abs(v);
-      }
-    }
-    return peak;
-  }
-
   // Cheap bound: skip the filter when no window sample could push the true peak past full scale.
   function mayExceed(a, from, to) {
     for (let j = Math.max(0, from - base - TP_HALF); j < Math.min(a.length, to - base + TP_HALF); j++)
@@ -127,15 +131,17 @@ export function makeDetector(fs, channels) {
       const from = nextWindow * win, to = Math.min(from + win, length);
       if (from >= length || (!final && from + win + TP_HALF > length)) return;
       nextWindow++;
-      let over = 0, src = 0, flagged = false;
+      let over = 0, src = 0, flagged = false, peak = 0;
       for (let c = 0; c < channels; c++) {
-        const po = mayExceed(x[c], from, to) ? truePeak(x[c], from, to) : 0;
-        const pd = mayExceed(y[c], from, to) ? truePeak(y[c], from, to) : 0;
+        const po = mayExceed(x[c], from, to) ? truePeak(x[c], from - base, to - base) : 0;
+        const pd = mayExceed(y[c], from, to) ? truePeak(y[c], from - base, to - base) : 0;
         src = Math.max(src, po);
+        peak = Math.max(peak, pd);
         const dd = 20 * Math.log10(pd || 1e-9), od = 20 * Math.log10(po || 1e-9);
         if (dd > SETTINGS.overCeilingDb && dd >= od + SETTINGS.overMarginDb) { flagged = true; over = Math.max(over, dd); }
       }
       const sourceOver = src > 1;
+      overDb.push(peak > 1 ? 20 * Math.log10(peak) : 0); sourceOver50.push(sourceOver ? 1 : 0);
       if (sourceOver) sourceOvers.push({ start: from, end: to, value: 20 * Math.log10(src), marks: [] });
       if (flagged) overSpans.push({ start: from, end: to, value: over, sourceOver, marks: [{ start: from, end: to, level: lamp('overload', over - SETTINGS.overCeilingDb) }] });
     }
@@ -192,6 +198,15 @@ export function makeDetector(fs, channels) {
     while (cutoff !== null && used > 0 && t.upper[used - 1] > cutoff) used--;
     const frameDet = frameBands.map((bands) => { let max = -Infinity; for (let b = 0; b < used; b++) if (bands[b] > max) max = bands[b]; return max; });
     const hot = (k) => { const list = []; for (let b = 0; b < used; b++) if (frameBands[k][b] > 0) list.push(b); return list; };
+    // One bit per light and frame: set when any band in its range, below the cutoff, is above 0 dB.
+    const lights = Uint16Array.from(frameBands, (bands) => {
+      let bits = 0;
+      for (let b = 0; b < used; b++) {
+        const i = Math.floor((t.zc[b] - LIGHT_LOW) / LIGHT_STEP);
+        if (i >= 0 && i < 9 && bands[b] > 0) bits |= 1 << i;
+      }
+      return bits;
+    });
     const spans = [];
     for (let i = 0; i < frameDet.length; ) {
       if (!(frameDet[i] > SETTINGS.artifactRunDb)) { i++; continue; }
@@ -211,7 +226,8 @@ export function makeDetector(fs, channels) {
     ].sort((a, b) => a.start - b.start);
     for (const r of regions) if (r.end - r.start > LONG_SECONDS * fs) r.spots = startingSpots(r, frameDet, fs);
     const bandHz = Array.from(t.fc);
-    return { regions, sourceOvers: mergeSpans(sourceOvers, fs), frameNmr, frameBand, bandHz, cutoff };
+    return { regions, sourceOvers: mergeSpans(sourceOvers, fs), frameNmr, frameBand, bandHz, cutoff,
+      lights, overDb: Float32Array.from(overDb), sourceOver: Uint8Array.from(sourceOver50), overWindow: win };
   }
 
   return { push, finish };

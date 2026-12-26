@@ -6,6 +6,8 @@ import { codecById, aligned, measureDelay, segmentCount } from './encode.js';
 import { analyzeCodec } from './analyze.js';
 import { makeFFT } from './dsp.js';
 import { parseWav, writeWav } from './wav.js';
+import { findSafeLevel } from './safe.js';
+import { peakOverDb } from './panel.js';
 
 const FS = 44100, SECONDS = 10;
 
@@ -133,6 +135,22 @@ export async function runWorkerTests(engine, report, status) {
     row('Stereo level invariance', 'median NMR spread ≤ 1.5 dB; no overload at -5 or -10 dB', measured, spread <= 1.5 && lowerNoOverload);
   });
 
+  await guard('Find safe level', 're-encoded file at or below 0 dBTP', async () => {
+    status('Testing Find safe level');
+    const codec = codecById('mp3-128'), signal = loudSignal();
+    const analyze = async (gain) => {
+      const file = new Blob([writeWav([signal.map((v) => v * gain)], FS)]); // 32-bit float: the gain is exact
+      const info = await parseWav(file);
+      return { file, info, result: await analyzeCodec(engine, file, info, codec) };
+    };
+    const full = await analyze(1), before = peakOverDb(full.result);
+    const { db, passes } = await findSafeLevel(engine, full.file, full.info, codec, before);
+    // Checked with the normal analysis, not with the search's own measurement.
+    const after = db === null ? Infinity : peakOverDb((await analyze(10 ** (-db / 20))).result);
+    row('After Find safe level', 're-encoded file at or below 0 dBTP',
+      `peak before ${before.toFixed(2)} dB over; lowered ${db} dB in ${passes} pass(es); over afterwards ${after.toFixed(2)} dB`, before > 0 && after === 0);
+  });
+
   await guard('20-minute stereo file', 'completes', async () => {
     status('Testing a 20-minute stereo file');
     const started = performance.now();
@@ -149,6 +167,60 @@ export async function runWorkerTests(engine, report, status) {
   });
 }
 
+// Hard-clipped noise between quiet stretches: its decoded peaks exceed full scale.
+function loudSignal(seed = 21) {
+  return pink(FS * 12, seed).map((v, i) => (i > 4 * FS && i < 5 * FS ? Math.max(-0.999, Math.min(0.999, v * 12)) : v * 0.5));
+}
+
+// The live panel: overs light and agreement with the stored results.
+async function panelTests(app, report, status) {
+  const { state, player, analyze, playAt } = app;
+  const row = (name, expected, measured, pass) => report({ name, expected, measured, pass });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const $ = (id) => document.getElementById(id);
+  const on = (node) => node.classList.contains('on');
+  const load = async (gain) => {
+    await analyze(new File([writeWav([21, 22].map((seed) => loudSignal(seed).map((v) => v * gain)), FS)], 'panel-test.wav'), ['mp3-128']);
+    for (let i = 0; i < 100 && (player.store.busy || player.store.plan().next); i++) await wait(100);
+    return state.results['mp3-128'];
+  };
+  // Jumps the way a click on the waveform does, then stops there.
+  const jump = async (pos) => { $('over-light').click(); playAt('mp3-128', pos); player.pause(); await wait(250); };
+  // Plays across the loud stretch and notes whether the overs light ever came on.
+  const playThrough = async () => {
+    $('over-light').click(); playAt('mp3-128', FS * 3.8);
+    let lit = false;
+    for (let i = 0; i < 40; i++) { await wait(50); lit ||= on($('over-light')); }
+    player.pause();
+    return lit;
+  };
+
+  status('Testing the live panel');
+  let result = await load(1);
+  const loudPeak = peakOverDb(result), loudLit = await playThrough();
+  row('Overs light: peak over 0 dBTP', 'light on', `peak ${loudPeak.toFixed(2)} dB over, light ${loudLit ? 'on' : 'off'}`, loudPeak > 0 && loudLit);
+
+  const first = result.overDb.findIndex((v) => v > 0);
+  const flagged = result.lights.findIndex((v) => v > 0);
+  const places = [FS, FS * 4.5, FS * 9, (first + 0.5) * result.overWindow, (flagged + 1) * 1024].map(Math.round);
+  const wrong = [];
+  for (const pos of places) {
+    await jump(pos);
+    const at = player.position();
+    const bits = result.lights[Math.max(0, Math.min(result.lights.length - 1, Math.floor((at - 512) / 1024)))];
+    const over = result.overDb[Math.floor(at / result.overWindow)];
+    const shown = [...document.querySelectorAll('#mask-bands .light')].reduce((m, n, i) => m | (on(n) << i), 0);
+    const width = parseFloat($('over-bar').style.width);
+    if (Math.abs(at - pos) > FS / 5 || shown !== bits || on($('mask-main')) !== bits > 0 || on($('over-light')) !== over > 0 || Math.abs(width - 100 * Math.min(1, over / 9)) > 0.1)
+      wrong.push(`${(pos / FS).toFixed(2)} s`);
+  }
+  row('Masking lights and overs after a jump', 'match stored results', flagged < 0 ? 'no masking light in the test signal' : wrong.length ? `differ at ${wrong.join(', ')}` : `match at ${places.length} places, masking lights included`, flagged >= 0 && !wrong.length);
+
+  result = await load(10 ** (-10 / 20));
+  const quietPeak = peakOverDb(result), quietLit = await playThrough();
+  row('Overs light: same signal 10 dB lower', 'light off', `peak ${quietPeak.toFixed(2)} dB over, light ${quietLit ? 'on' : 'off'}`, quietPeak === 0 && !quietLit);
+}
+
 // Click-to-listen and export tests. Run on the page, with a test file that is sure to be flagged.
 export async function runUiTests(app, report, status) {
   // These checks are defined for a 1 s lead-in: use it for the test, then give the user's setting back.
@@ -156,6 +228,7 @@ export async function runUiTests(app, report, status) {
   lead.value = '1';
   try {
     await listenerTests(app, report, status);
+    await panelTests(app, report, status);
   } finally {
     lead.value = chosen;
   }
