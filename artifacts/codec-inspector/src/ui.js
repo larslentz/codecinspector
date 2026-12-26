@@ -50,6 +50,7 @@ function requestClip(codec, from, to) {
 }
 
 // ---------- analysis ----------
+let engineReady = false;
 function reset() {
   state.running?.terminate(); decoder?.terminate();
   decoder = null; state.running = null; pending.clear();
@@ -61,7 +62,7 @@ function reset() {
 
 function setRunning(on) {
   $('cancel').hidden = $('progress').hidden = !on;
-  $('analyze').disabled = on || !state.file;
+  $('analyze').disabled = on || !state.file || !engineReady;
 }
 
 function analyze(file, codecs) {
@@ -439,6 +440,7 @@ async function selfTest() {
 }
 
 // ---------- wiring ----------
+const LOADING = 'Loading the audio engine…';
 function chooseFile(file) {
   if (!file) return;
   if (!/\.wav(e)?$/i.test(file.name) && !/audio\/(wav|x-wav)/i.test(file.type)) {
@@ -447,7 +449,7 @@ function chooseFile(file) {
   }
   reset(); state.file = file; setRunning(false);
   $('file-name').textContent = file.name;
-  $('status').textContent = 'WAV ready to analyze';
+  $('status').textContent = engineReady ? 'WAV ready to analyze' : LOADING;
 }
 $('codecs').append(...CODECS.map((c) => el('label', {}, el('input', { type: 'checkbox', value: c.id, checked: DEFAULTS.includes(c.id) }), ` ${c.name} ${c.bitrate}`)));
 $('file').onchange = (e) => {
@@ -534,3 +536,16 @@ window.addEventListener('keydown', (e) => {
 $('disclaimer').textContent = DISCLAIMER;
 renderAbx();
 requestAnimationFrame(frame);
+
+// The engine sits after this script in the page, so it is only there once parsing has finished.
+function engineLoaded() {
+  engineReady = !!$('payload-end');
+  setRunning(false);
+  $('selftest').disabled = !engineReady;
+  $('status').textContent = !engineReady ? 'The app did not finish loading. Reload the page.' : state.file ? 'WAV ready to analyze' : '';
+}
+setRunning(false);
+$('selftest').disabled = true;
+$('status').textContent = LOADING;
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', engineLoaded);
+else engineLoaded();
