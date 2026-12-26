@@ -1,0 +1,16 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "1m7BMzDT1E6yZjAYJQB8U"
+uri = "file://artifacts/codec-inspector/dist/index.html"
+type = "html"
+title = "Codec Inspector (offline app)"
+description = "Single HTML file. Download it and double-click to open in Chrome or Edge on Windows."
+logical_id = "bc4f00d1-2ea7-498f-9343-3f1d6b85db53"
+content_hash = "sha256:070942ea700c66e5a669ab7c4048d1a9d1ea518d4b3c256e94c0658933dd6cef"
+size = 43250283
+mtime_ms = 1798297122979
+storage_uri = "gcs://replit-rams-assets-kirk/rams/assets/repl:9fbca52e-cab8-49c3-9911-65b42b83984a/bc4f00d1-2ea7-498f-9343-3f1d6b85db53/15b3e076-7f85-4feb-af0d-a608e5c9ea66"
+storage_version_token = "1798297133041964"
+content_type = "text/html"

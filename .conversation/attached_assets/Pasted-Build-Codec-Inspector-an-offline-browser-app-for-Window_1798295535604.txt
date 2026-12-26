@@ -1,0 +1,99 @@
+Build "Codec Inspector", an offline browser app for Windows Chrome/Edge that finds where lossy encoding may be audible and lets me jump to those regions, listen and compare. Follow this spec exactly. Do not substitute a simpler NMR (noise-to-mask ratio) method. Do not report completion until the self-tests in section 9 pass.
+
+1. PACKAGING
+- Final output: one dist/index.html that works by double-click from file://, with no server, CDN or network requests.
+- Inline all JS and CSS. Embed the single-threaded @ffmpeg/core WASM as base64 and pass it as wasmBinary. Create workers from Blob URLs. Do not use fetch(), ES module imports, SharedArrayBuffer or external worker files at runtime.
+- Source modules: encode.js, nmr.js, detect.js, player.js, ui.js, selftest.js, plus a build script.
+- First milestone: prove that a WAV encodes and decodes from file:// before building the UI.
+
+2. INPUT AND MEMORY
+- Accept 16/24-bit and 32-bit float WAV, mono or stereo, 44.1 or 48 kHz. Parse the WAV directly; do not use decodeAudioData, which may resample.
+- Must handle a 20-minute stereo file. Process one codec at a time in 60 s segments with 2 s of extra audio on each side; discard the extra audio after decoding.
+- Store encoded segments and analysis results, not full decoded PCM. Decode only what is needed for playback. Run in a worker with progress and cancel.
+
+3. CODECS
+- MP3 libmp3lame CBR 128/192/256/320 and V0; AAC-LC (FFmpeg native) 128/256; Opus 96/160; Vorbis q5/q9.
+- Decode to 32-bit float so values above 0 dBFS survive. Never clip or normalize.
+- Resample Opus output to the source rate. Align every segment to the original by cross-correlation; match length exactly. Log the delay on the Developer page. If the correlation peak is weak, show an error instead of analyzing.
+
+4. NMR ALGORITHM (run on L and R separately; use the worse channel)
+x = original, y = aligned decoded signal, full scale = 1.0.
+a) N = 2048, hop H = 1024, periodic Hann window w. X, Y = real FFT magnitudes. For 48 kHz use the same N and H and recompute all tables.
+b) Calibration: multiply power by G = 10^(92/10) / (sum(w)/2)^2, so the peak bin of a bin-centered full-scale sine reads 92 dB.
+c) Ear weighting per bin, fk = max(f,1)/1000:
+   W_dB = -0.6*3.64*fk^-0.8 + 6.5*exp(-0.6*(fk-3.3)^2) - 0.001*fk^3.6
+   W = 10^(W_dB/10). Set W to 0 for the DC bin.
+d) Bands: z(f) = 7*asinh(f/650), inverse f = 650*sinh(z/7). Bands are 0.25 Bark wide from 80 Hz to 18 kHz, last band truncated (109 bands). Split bin power between bands by fractional overlap of each bin's width.
+   zc = center of the band in Bark; fc = inverse of zc in Hz.
+e) Signal band energy: E[b] = sum(X^2 * W * G) + Ein[b], where Ein[b] = 10^(0.4*0.364*(fc/1000)^-0.8).
+f) Spreading from masker j to band b, with L = 10*log10(E[j]) and dz = zc[b]-zc[j]:
+   dz < 0:  g_dB = 27*dz
+   dz >= 0: g_dB = Su*dz, Su = min(-24 - 230/fc[j] + 0.2*L, -4)
+   g = 10^(g_dB/10). Normalize each masker j so its g values sum to 1 over b.
+   S[b] = sum over j of g[b,j]*E[j]
+g) Time smoothing: tau = 0.008 + (100/fc)*(0.030-0.008); a = exp(-H/(fs*tau)).
+   P[b] = a*Pprev[b] + (1-a)*S[b], starting from P = 0; Spost[b] = max(P[b], S[b]). Keep P continuous across segments.
+h) Mask: M[b] = Spost[b] / 10^(off/10), off = 3 dB for zc <= 12, else 0.25*zc dB.
+i) Noise: Pn[b] = sum((|X|-|Y|)^2 * W * G) per band, using the same bin overlap. Use the difference of magnitudes, not FFT(y-x), so phase changes are not counted as noise.
+j) NMR[b] = 10*log10(max(Pn[b],1e-12)/M[b]). Frame NMR = maximum over b. Also store the worst band's frequency.
+k) Use Float64 for these calculations. No NaN or Infinity allowed.
+
+5. DETECTION (all values stay internal)
+- Encoding artifact: frame NMR > 0 dB for at least 2 consecutive frames, or any single frame > 6 dB.
+- Overload: 4x-oversampled true peak per 50 ms for original and decoded. Flag only if decoded > 0 dBTP AND at least 0.1 dB above the original in that window. Track overs already in the original separately.
+- Softened attack: detect onsets where 5 ms energy rises at least 12 dB over the previous 20 ms. Compare time-domain error energy with original energy in the window 20 to 5 ms before the onset. Flag if the error exceeds the original there and is above -70 dBFS.
+- Merge flags of the same type less than 250 ms apart into one region.
+- Lost high-frequency bandwidth is not distortion and must never create a flag.
+
+6. WHAT THE LISTENER SEES
+- Never show NMR values, dB amounts, peak values, severity or a total number of flags. This applies to labels, tooltips, tables, graphics, the CSV and the HTML report.
+- Mark every region the same way: one calm, neutral color (no red) and the label "Worth a listen".
+- Show regions both on the waveform and in a region list. For each show only start and end time, codec and bitrate, and one description: "Possible encoding artifact", "Possible overload" or "Possible softened attack (experimental)".
+- Where overs exist in the source file, show "Also present in your original".
+- If nothing is flagged, show "No regions flagged for this codec".
+- For a selected region, show a simple view of where in time and frequency to listen, with no severity scale or values.
+- Show measured values, delays, threshold settings and self-tests only on a separate Developer page, closed by default.
+- ABX scores and playback volume controls may show numbers.
+
+7. LISTENING
+Navigation:
+- Waveform with one lane per codec and a visible playback cursor.
+- One click on any "Worth a listen" region, on the waveform or in the region list, immediately moves the cursor to 1 s before the region (adjustable; never before the start of the file) and starts playing the codec version. No separate Play press. The region loops until stopped, and a Loop on/off button lets playback continue past it.
+- Prepare region audio in the background after analysis so playback starts within 0.5 s of the click. If it is not ready, show "Preparing" and start automatically when it is.
+- Keep prepared audio within a 300 MB memory limit, preparing the regions nearest the cursor first.
+- Clicking anywhere else on the waveform moves the cursor there and plays from that point. Dragging the cursor also works.
+- Previous and Next buttons jump to the neighboring region and play it at once.
+- Keyboard: N = next, P = previous, Space = play/pause, 1 = Original, 2 = Codec, 3 = Difference.
+Comparison:
+- Switch Original / Codec / Difference without losing position: start all buffers in sync and crossfade gains over 10 ms.
+- Loudness match uses BS.1770 on the loop and changes monitoring only, always by turning the louder one down. Difference has its own gain control and the label "Hearing this does not prove it is audible in the mix".
+- If decoded audio exceeds full scale, offer "Hear with clipping" and "Hear without clipping" (attenuated) and show which is active.
+- Blind ABX for the selected region: at least 16 trials, showing the score and p-value.
+
+8. REPORT
+- CSV and printable HTML named YYYY-MM-DD_<trackname>_codec-report, containing only: start, end, codec, bitrate, description and ABX result.
+- State: "This app estimates where encoding might be audible. It is not proof of audible distortion. Encoders may differ from those used by streaming services."
+
+9. SELF-TESTS (a Self-test button on the Developer page runs these and prints measured values and pass/fail)
+Use 10 s mono signals at 44.1 kHz. Ignore the first and last 3 frames. "Median" = median of frame NMR.
+Pink: pink noise, flat below 2 Hz, RMS 0.1.
+Pad: sum over f = 110, 164.8, 220, 277.2, 329.6, 440, 659 Hz of 0.06*sin(2*pi*f*t+f)*(1+0.5*sin(2*pi*0.2*t+f)), plus 0.3*Pink.
+Expected for both signals:
+- x vs x: maximum below -100 dB
+- x vs x rounded to 24-bit: maximum below -70 dB
+- x vs x lowered 0.5 dB: median -18 dB, +/-1
+- MP3 mono 64 kbps: median +2 to +5 dB
+- MP3 mono 128 kbps: median -9 to -5 dB, no artifact regions flagged
+- MP3 mono 320 kbps: median -30 to -25 dB, no artifact regions flagged
+- Opus mono 48 kbps: median +2 to +4 dB
+- Opus mono 160 kbps: median -13 to -9 dB, no artifact regions flagged
+Also test:
+- A 1 kHz full-scale sine, power summed over all FFT bins, totals 93.8 dB before ear weighting (+/-0.2).
+- A known 1000-sample delay is recovered exactly.
+- A 20-minute stereo file completes without a crash.
+- Clicking a flagged region moves the cursor and starts audible playback with no further input, both from the waveform and from the region list.
+- No dB amount, severity or flag count appears in the listener view or either export.
+If a test fails, fix the code. Do not change the expected values or thresholds to make it pass.
+
+10. ORDER OF WORK
+(1) file:// encode/decode, (2) nmr.js and self-tests, (3) detection, (4) click-to-listen, looping and switching, (5) time/frequency view, ABX and report. Continue through all five without asking me questions. At the end, show the self-test table and list anything incomplete.

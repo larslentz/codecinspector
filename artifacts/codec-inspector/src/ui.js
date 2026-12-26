@@ -1,0 +1,478 @@
+// The listener view, ABX, exports and the Developer page.
+import { CODECS, codecById, codecLabel, SEGMENT_SECONDS } from './encode.js';
+import { DESCRIPTIONS, SETTINGS } from './detect.js';
+import { Player, ClipStore, MEMORY_LIMIT } from './player.js';
+import { buildCsv, buildHtml, reportName, DISCLAIMER } from './report.js';
+import { runUiTests } from './selftest.js';
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
+const DEFAULTS = ['mp3-128', 'mp3-320', 'aac-256', 'opus-160'];
+const TAIL = 0.3, AFTER = 3, MAX_CLIP = 30;
+
+const state = { file: null, info: null, peaks: null, codecs: [], results: {}, selected: null, abx: {}, running: null };
+const player = new Player(renderTransport);
+
+// ---------- workers ----------
+let wasm = null, workerUrl = null;
+function wasmBytes() {
+  if (!wasm) {
+    const text = atob($('ffmpeg-wasm').textContent);
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    wasm = bytes.buffer;
+  }
+  return wasm;
+}
+function startWorker() {
+  workerUrl ||= URL.createObjectURL(new Blob([$('worker-source').textContent], { type: 'text/javascript' }));
+  const worker = new Worker(workerUrl);
+  worker.postMessage({ type: 'init', wasm: wasmBytes() });
+  return worker;
+}
+
+let decoder = null, clipId = 0;
+const pending = new Map();
+function requestClip(codec, from, to) {
+  if (!decoder) {
+    decoder = startWorker();
+    decoder.onmessage = ({ data }) => {
+      const p = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.type === 'clip') p?.resolve(data); else p?.reject(new Error(data.message));
+    };
+  }
+  const id = ++clipId;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    decoder.postMessage({ type: 'clip', id, file: state.file, info: state.info, codec: { id: codec, key: codec }, segments: state.results[codec].segments, from, to });
+  });
+}
+
+// ---------- analysis ----------
+function reset() {
+  state.running?.terminate(); decoder?.terminate();
+  decoder = null; state.running = null; pending.clear();
+  if (player.store) player.store.dead = true;
+  player.reset();
+  Object.assign(state, { info: null, peaks: null, codecs: [], results: {}, selected: null, abx: {}, abxLive: null });
+  $('results').hidden = true; $('errors').textContent = ''; $('status').textContent = '';
+}
+
+function setRunning(on) {
+  $('cancel').hidden = $('progress').hidden = !on;
+  $('analyze').disabled = on || !state.file;
+}
+
+function analyze(file, codecs) {
+  reset();
+  state.file = file;
+  setRunning(true);
+  $('progress').value = 0; $('status').textContent = 'Reading the file';
+  const worker = (state.running = startWorker());
+  return new Promise((resolve) => {
+    const finish = (text) => { worker.terminate(); state.running = null; setRunning(false); $('status').textContent = text; resolve(); };
+    state.stop = () => finish('Cancelled');
+    worker.onerror = (e) => { $('errors').append(el('li', { textContent: 'The analysis stopped unexpectedly. The file may be too large for this computer’s memory.' })); console.error(e.message); finish(''); };
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'info') {
+        state.info = data.info; state.peaks = data.peaks;
+        player.load(data.info, new ClipStore(requestClip, wantedRanges, data.info.channels));
+      } else if (data.type === 'progress') {
+        $('progress').value = data.value; $('status').textContent = `Analyzing ${codecLabel(data.codec)}`;
+      } else if (data.type === 'codec') addResult(data);
+      else if (data.type === 'done') finish('Analysis complete');
+      else if (data.type === 'error') { $('errors').append(el('li', { textContent: data.message })); finish(''); }
+    };
+    worker.postMessage({ type: 'analyze', file, codecs });
+  });
+}
+
+function addResult({ codec, result, error, alignment }) {
+  if (error) {
+    state.results[codec] = { error };
+    $('errors').append(el('li', { textContent: alignment
+      ? `${codecLabel(codec)}: this version could not be lined up with your original reliably, so it was not analyzed.`
+      : `${codecLabel(codec)}: this version could not be analyzed.` }));
+    renderDeveloper();
+    return;
+  }
+  result.regions.forEach((r, i) => Object.assign(r, { codec, key: `${codec}:${i}` }));
+  state.results[codec] = result;
+  state.codecs.push(codec);
+  player.codec ||= codec;
+  $('results').hidden = false;
+  renderAll();
+  player.store.pump();
+}
+
+// ---------- regions ----------
+const allRegions = () => state.codecs.flatMap((c) => state.results[c].regions);
+const leadSamples = () => Math.round(Math.max(0, Number($('lead').value) || 0) * state.info.sampleRate);
+function loopFor(r) {
+  return { a: Math.max(0, r.start - leadSamples()), b: Math.min(state.info.frames, r.end + Math.round(TAIL * state.info.sampleRate)) };
+}
+// What to prepare, nearest the cursor first.
+function wantedRanges() {
+  const fs = state.info.sampleRate, cursor = player.position();
+  return allRegions()
+    .map((r) => {
+      const { a, b } = loopFor(r);
+      return { codec: r.codec, from: a, to: Math.min(state.info.frames, b + AFTER * fs, a + MAX_CLIP * fs), distance: Math.abs(r.start - cursor) + (r.codec === player.codec ? 0 : fs) };
+    })
+    .sort((a, b) => a.distance - b.distance);
+}
+
+function playRegion(r) {
+  if (state.selected?.key !== r.key) endAbx();
+  state.selected = r;
+  if (!state.abxLive) player.version = 'codec';
+  player.loopOn = true;
+  const loop = loopFor(r);
+  player.playFrom(r.codec, loop.a, loop);
+  renderSelection();
+}
+function playAt(codec, pos) {
+  endAbx();
+  player.playFrom(codec, pos, null);
+}
+function step(direction) {
+  const list = state.results[player.codec]?.regions;
+  if (!list?.length) return;
+  const i = state.selected?.codec === player.codec ? list.findIndex((r) => r.key === state.selected.key) : -1;
+  let next;
+  if (i >= 0) next = list[i + direction];
+  else {
+    const at = player.position();
+    next = direction > 0 ? list.find((r) => r.start >= at) : [...list].reverse().find((r) => r.start < at);
+  }
+  if (next) playRegion(next);
+}
+
+// ---------- rendering ----------
+const clock = (samples, fs = state.info.sampleRate) => {
+  const hundredths = Math.round((samples / fs) * 100);
+  return `${Math.floor(hundredths / 6000)}:${((hundredths % 6000) / 100).toFixed(2).padStart(5, '0')}`;
+};
+
+function renderAll() {
+  $('track').textContent = state.file.name;
+  $('source-over').hidden = !state.codecs.some((c) => state.results[c].sourceOvers.length);
+  renderLanes(); renderList(); renderSelection(); renderTransport(); renderDeveloper();
+}
+
+function renderLanes() {
+  const { frames } = state.info;
+  $('lanes').replaceChildren(...state.codecs.map((codec) => {
+    const canvas = el('canvas'), cursor = el('div', { className: 'cursor' });
+    const track = el('div', { className: 'track' }, canvas);
+    const regions = state.results[codec].regions;
+    // Shorter marks go on top so none is hidden.
+    for (const r of [...regions].sort((a, b) => b.end - b.start - (a.end - a.start))) {
+      const mark = el('button', { className: 'mark', textContent: 'Worth a listen', title: `Worth a listen · ${clock(r.start)}–${clock(r.end)}` });
+      mark.dataset.key = r.key;
+      mark.setAttribute('aria-label', `Worth a listen, ${DESCRIPTIONS[r.type]}, ${clock(r.start)} to ${clock(r.end)}`);
+      mark.style.left = `min(${(100 * r.start) / frames}%, calc(100% - 6px))`;
+      mark.style.width = `${(100 * (r.end - r.start)) / frames}%`;
+      mark.onpointerdown = (e) => e.stopPropagation();
+      mark.onclick = () => playRegion(r);
+      track.append(mark);
+    }
+    if (!regions.length) track.append(el('span', { className: 'lane-empty', textContent: 'No regions flagged for this codec' }));
+    track.append(cursor);
+    drag(track, codec);
+    const name = el('button', { className: 'lane-name', textContent: codecLabel(codec) });
+    name.onclick = () => { const at = player.position(); if (player.playing) playAt(codec, at); else { player.codec = codec; player.loop = null; renderTransport(); } };
+    const lane = el('div', { className: 'lane' }, name, track);
+    lane.dataset.codec = codec;
+    return lane;
+  }));
+  drawWaveforms();
+}
+
+function drawWaveforms() {
+  const peaks = state.peaks;
+  if (!peaks) return;
+  const count = peaks.length / 2;
+  for (const canvas of $('lanes').querySelectorAll('canvas')) {
+    const width = (canvas.width = canvas.clientWidth || 900), height = (canvas.height = 64);
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#9aa8a6';
+    for (let x = 0; x < width; x++) {
+      let lo = 0, hi = 0;
+      for (let i = Math.floor((x * count) / width); i < Math.max(1 + Math.floor((x * count) / width), Math.floor(((x + 1) * count) / width)) && i < count; i++) {
+        lo = Math.min(lo, peaks[i * 2]); hi = Math.max(hi, peaks[i * 2 + 1]);
+      }
+      const top = height / 2 - Math.min(1, hi) * 30;
+      g.fillRect(x, top, 1, Math.max(1, height / 2 - Math.max(-1, lo) * 30 - top));
+    }
+  }
+}
+
+// Click or drag: move the cursor, then play from where the pointer is released.
+function drag(surface, codec) {
+  surface.onpointerdown = (e) => {
+    if (e.button || !state.info) return;
+    const target = codec || player.codec;
+    const at = (ev) => { const box = surface.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (ev.clientX - box.left) / box.width)) * (state.info.frames - 1)); };
+    endAbx();
+    player.halt(); player.codec = target; player.loop = null; player.cursor = at(e);
+    surface.setPointerCapture(e.pointerId);
+    renderTransport();
+    surface.onpointermove = (ev) => { player.cursor = at(ev); };
+    surface.onpointerup = (ev) => { surface.onpointermove = surface.onpointerup = surface.onpointercancel = null; playAt(target, at(ev)); };
+    surface.onpointercancel = () => { surface.onpointermove = surface.onpointerup = surface.onpointercancel = null; };
+  };
+}
+
+function renderList() {
+  const items = [];
+  const regions = allRegions().sort((a, b) => a.start - b.start || a.codec.localeCompare(b.codec));
+  for (const r of regions) {
+    const c = codecById(r.codec);
+    const item = el('button', { className: 'item' },
+      el('span', { className: 'mono', textContent: `${clock(r.start)} – ${clock(r.end)}` }),
+      el('span', { textContent: `${c.name} ${c.bitrate} · ${DESCRIPTIONS[r.type]}` }),
+      el('small', { textContent: `Worth a listen${r.sourceOver ? ' · Also present in your original' : ''}` }));
+    item.dataset.key = r.key;
+    item.onclick = () => playRegion(r);
+    items.push(item);
+  }
+  for (const codec of state.codecs) if (!state.results[codec].regions.length)
+    items.push(el('p', { className: 'note', textContent: `${codecLabel(codec)}: No regions flagged for this codec` }));
+  $('list').replaceChildren(...items);
+}
+
+function renderSelection() {
+  const r = state.selected;
+  for (const n of document.querySelectorAll('[data-key]')) n.classList.toggle('selected', n.dataset.key === r?.key);
+  $('detail-empty').hidden = !!r; $('detail-body').hidden = !r;
+  if (r) {
+    $('detail-title').textContent = `${codecLabel(r.codec)} · ${clock(r.start)} – ${clock(r.end)} · ${DESCRIPTIONS[r.type]}${r.sourceOver ? ' · Also present in your original' : ''}`;
+    drawMap();
+  }
+  renderAbx();
+}
+
+// Where in time and pitch to listen. One colour, no scale of strength.
+function drawMap() {
+  const r = state.selected, canvas = $('map'), g = canvas.getContext('2d');
+  if (!r) return;
+  const { a, b } = loopFor(r), fs = state.info.sampleRate;
+  const left = 56, width = canvas.width - left - 8, top = 8, height = canvas.height - 40;
+  const bark = (f) => 7 * Math.asinh(f / 650), z0 = bark(80), z1 = bark(18000);
+  const x = (s) => left + (Math.max(0, Math.min(1, (s - a) / (b - a)))) * width;
+  const y = (z) => top + height - ((z - z0) / (z1 - z0)) * height;
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  g.font = "12px 'Space Mono', monospace"; g.fillStyle = '#647177'; g.strokeStyle = '#e4e1d8';
+  for (const [f, label] of [[100, '100 Hz'], [500, '500 Hz'], [1000, '1 kHz'], [4000, '4 kHz'], [16000, '16 kHz']]) {
+    const yy = y(bark(f));
+    g.beginPath(); g.moveTo(left, yy); g.lineTo(left + width, yy); g.stroke();
+    g.fillText(label, 2, yy + 4);
+  }
+  g.fillStyle = '#7182ad';
+  const bands = state.results[r.codec].bandHz;
+  for (const m of r.marks) {
+    const w = Math.max(2, x(m.end) - x(m.start));
+    if (r.type !== 'artifact') g.fillRect(x(m.start), top, w, height);
+    else for (const band of m.bands) { const z = bark(bands[band]); g.fillRect(x(m.start), y(z + 0.14), w, Math.max(2, y(z - 0.14) - y(z + 0.14))); }
+  }
+  g.fillStyle = '#647177';
+  g.fillText(clock(a), left, canvas.height - 10);
+  g.textAlign = 'right'; g.fillText(clock(b), left + width, canvas.height - 10); g.textAlign = 'left';
+  if (r.type !== 'artifact') g.fillText('all pitches', left + width / 2 - 40, canvas.height - 10);
+  const pos = player.position();
+  if (player.codec === r.codec && pos >= a && pos <= b) { g.fillStyle = '#1f2a2e'; g.fillRect(x(pos), top, 2, height); }
+}
+
+function renderTransport() {
+  $('play').textContent = player.playing ? 'Pause' : 'Play';
+  $('loop').textContent = player.loopOn ? 'Loop on' : 'Loop off';
+  $('loop').setAttribute('aria-pressed', player.loopOn);
+  const abx = !!state.abxLive;
+  for (const b of document.querySelectorAll('[data-version]')) { b.disabled = abx; b.setAttribute('aria-pressed', !abx && b.dataset.version === player.version); }
+  const diff = !abx && player.version === 'diff';
+  $('diff-control').hidden = $('diff-note').hidden = !diff;
+  $('preparing').hidden = !player.preparing;
+  $('clip-control').hidden = !player.stats?.exceeds;
+  for (const b of document.querySelectorAll('[data-clip]')) b.setAttribute('aria-pressed', (b.dataset.clip === '1') === player.clipped);
+  for (const lane of $('lanes').children) {
+    const on = lane.dataset.codec === player.codec;
+    lane.classList.toggle('active', on);
+    lane.firstChild.setAttribute('aria-pressed', on);
+  }
+  if (player.error) $('status').textContent = 'That audio could not be prepared.';
+}
+
+function frame() {
+  if (state.info) {
+    const pos = player.position(), percent = (100 * pos) / state.info.frames;
+    for (const c of $('lanes').querySelectorAll('.cursor')) c.style.left = `${percent}%`;
+    $('grip').style.left = `${percent}%`;
+    $('time').textContent = `${clock(pos)} / ${clock(state.info.frames)}`;
+    if (state.selected) drawMap();
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- blind ABX ----------
+const pValue = (correct, n) => { let c = 1, sum = 0; for (let k = 0; k <= n; k++) { if (k >= correct) sum += c; c = (c * (n - k)) / (k + 1); } return sum / 2 ** n; };
+const pText = (p) => (p < 0.001 ? 'p < 0.001' : `p = ${p.toFixed(3)}`);
+function abxResult(key) {
+  const t = state.abx[key];
+  return t && t.n >= 16 ? `${t.correct}/${t.n} (${pText(pValue(t.correct, t.n))})` : '';
+}
+const coin = () => (crypto.getRandomValues(new Uint8Array(1))[0] & 1 ? 'codec' : 'orig');
+function beginAbx() {
+  const t = (state.abx[state.selected.key] ||= { n: 0, correct: 0, x: coin() });
+  state.abxLive = t;
+  return t;
+}
+function endAbx() {
+  if (!state.abxLive) return;
+  state.abxLive = null;
+  player.version = 'codec';
+  player.applyGains();
+  renderAbx(); renderTransport();
+}
+function abxPlay(which) {
+  if (!state.selected) return;
+  const t = beginAbx(), r = state.selected, loop = loopFor(r);
+  player.setVersion(which === 'a' ? 'orig' : which === 'b' ? 'codec' : t.x);
+  if (!player.playing || player.codec !== r.codec || player.loop?.a !== loop.a || player.loop?.b !== loop.b) { player.loopOn = true; player.playFrom(r.codec, loop.a, loop); }
+  renderAbx();
+}
+function answer(choice) {
+  if (!state.selected) return;
+  const t = beginAbx();
+  t.n++; if (choice === t.x) t.correct++;
+  t.x = coin();
+  player.pause();
+  renderAbx(); renderTransport();
+}
+function renderAbx() {
+  const key = state.selected?.key, t = key && state.abx[key];
+  $('abx-stop').hidden = !state.abxLive;
+  $('abx-status').textContent = !t ? 'No trials yet.' : t.n < 16 ? `Trial ${t.n + 1} of at least 16. The score appears after trial 16.` : `Score ${abxResult(key)}`;
+}
+
+// ---------- export ----------
+function exportRows() {
+  return allRegions().sort((a, b) => a.start - b.start || a.codec.localeCompare(b.codec))
+    .map((r) => { const c = codecById(r.codec); return [clock(r.start), clock(r.end), c.name, c.bitrate, DESCRIPTIONS[r.type], abxResult(r.key)]; });
+}
+const exportCsv = () => buildCsv(exportRows());
+const exportHtml = () => buildHtml(reportName(state.file.name, 'html').replace('.html', ''), exportRows(), state.codecs.filter((c) => !state.results[c].regions.length).map(codecLabel));
+function download(name, type, text) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---------- developer page ----------
+const table = (node, head, rows) => node.replaceChildren(el('tr', {}, ...head.map((h) => el('th', { textContent: h }))), ...rows.map((r) => el('tr', {}, ...r.map((v) => el('td', { textContent: v })))));
+function renderDeveloper() {
+  if ($('developer').hidden) return;
+  table($('settings'), ['Setting', 'Value'], [...Object.entries(SETTINGS), ['segmentSeconds', SEGMENT_SECONDS], ['preparedAudioLimitMB', MEMORY_LIMIT / 1048576], ['weakCorrelationPeak', 0.3]].map(([k, v]) => [k, String(v)]));
+  const delays = [], values = [], fs = state.info?.sampleRate;
+  for (const [codec, res] of Object.entries(state.results)) {
+    if (res.error) { delays.push([codecLabel(codec), '', '', res.error]); continue; }
+    res.segments.forEach((s, i) => delays.push([codecLabel(codec), String(i + 1), `${s.delay} samples`, s.peak === null ? 'near silence, delay carried over' : s.peak.toFixed(4)]));
+    for (const r of res.regions) {
+      const unit = r.type === 'artifact' ? 'dB NMR (max)' : r.type === 'overload' ? 'dBTP (decoded)' : 'dBFS (error)';
+      values.push([codecLabel(codec), r.type, `${clock(r.start, fs)} – ${clock(r.end, fs)}`, `${r.value.toFixed(2)} ${unit}`]);
+    }
+    for (const o of res.sourceOvers) values.push([codecLabel(codec), 'over in original', `${clock(o.start, fs)} – ${clock(o.end, fs)}`, `${o.value.toFixed(2)} dBTP`]);
+  }
+  table($('delays'), ['Codec', 'Segment', 'Delay', 'Correlation peak'], delays);
+  table($('values'), ['Codec', 'Type', 'Time', 'Value'], values);
+}
+
+// ---------- self-test ----------
+async function selfTest() {
+  $('selftest').disabled = true;
+  if (state.info) player.pause();
+  const rows = [];
+  const report = (row) => { rows.push(row); table($('tests'), ['Result', 'Test', 'Expected', 'Measured'], rows.map((r) => [r.pass ? 'PASS' : 'FAIL', r.name, r.expected, r.measured])); };
+  const status = (t) => { $('test-status').textContent = t; };
+  // Keep the test's AudioContext allowed to start: it is unlocked by this click.
+  const unlock = new AudioContext(); unlock.resume(); unlock.close();
+  await new Promise((resolve) => {
+    const worker = startWorker();
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'test') report(data.row);
+      else if (data.type === 'status') status(data.text);
+      else { if (data.type === 'error') report({ name: 'Numeric tests', expected: 'run', measured: data.message, pass: false }); worker.terminate(); resolve(); }
+    };
+    worker.postMessage({ type: 'selftest' });
+  });
+  try {
+    await runUiTests({ state, player, analyze, exportCsv, exportHtml, playRegion, abxResult }, report, status);
+  } catch (e) {
+    report({ name: 'Listener tests', expected: 'run', measured: e.message, pass: false });
+  }
+  const failed = rows.filter((r) => !r.pass).length;
+  status(failed ? `Finished with ${failed} failing` : 'All tests passed');
+  $('selftest').disabled = false;
+}
+
+// ---------- wiring ----------
+function chooseFile(file) {
+  if (!file) return;
+  reset(); state.file = file; setRunning(false);
+  $('file-name').textContent = file.name;
+}
+$('codecs').append(...CODECS.map((c) => el('label', {}, el('input', { type: 'checkbox', value: c.id, checked: DEFAULTS.includes(c.id) }), ` ${c.name} ${c.bitrate}`)));
+$('file').onchange = (e) => chooseFile(e.target.files[0]);
+for (const type of ['dragenter', 'dragover', 'dragleave', 'drop'])
+  $('drop').addEventListener(type, (e) => {
+    e.preventDefault();
+    $('drop').classList.toggle('over', type === 'dragenter' || type === 'dragover');
+    if (type === 'drop') chooseFile(e.dataTransfer.files[0]);
+  });
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+$('analyze').onclick = () => {
+  const codecs = [...$('codecs').querySelectorAll('input:checked')].map((i) => i.value);
+  if (!codecs.length) { $('status').textContent = 'Choose at least one codec.'; return; }
+  analyze(state.file, codecs);
+};
+$('cancel').onclick = () => state.stop?.();
+$('play').onclick = () => player.toggle();
+$('prev').onclick = () => step(-1);
+$('next').onclick = () => step(1);
+$('loop').onclick = () => player.setLoopOn(!player.loopOn);
+for (const b of document.querySelectorAll('[data-version]')) b.onclick = () => player.setVersion(b.dataset.version);
+for (const b of document.querySelectorAll('[data-clip]')) b.onclick = () => player.setClipped(b.dataset.clip === '1');
+for (const b of document.querySelectorAll('[data-abx]')) b.onclick = () => abxPlay(b.dataset.abx);
+$('x-is-a').onclick = () => answer('orig');
+$('x-is-b').onclick = () => answer('codec');
+$('abx-stop').onclick = () => { player.pause(); endAbx(); };
+$('volume').oninput = (e) => { player.setVolume(e.target.value / 100); $('volume-out').textContent = `${e.target.value}%`; };
+$('diff-gain').oninput = (e) => { player.setDiffGain(Number(e.target.value)); $('diff-out').textContent = `×${e.target.value}`; };
+$('lead').onchange = () => { if (player.store) { player.store.failed.clear(); player.store.pump(); } };
+$('csv').onclick = () => download(reportName(state.file.name, 'csv'), 'text/csv', '\ufeff' + exportCsv());
+$('html').onclick = () => download(reportName(state.file.name, 'html'), 'text/html', exportHtml());
+$('dev-toggle').onclick = () => {
+  const open = $('developer').hidden;
+  $('developer').hidden = !open; $('listener').hidden = open;
+  $('dev-toggle').textContent = open ? 'Back to listening' : 'Developer';
+  $('dev-toggle').setAttribute('aria-expanded', open);
+  if (open) renderDeveloper(); else drawWaveforms();
+};
+$('selftest').onclick = selfTest;
+drag($('scrub'));
+window.addEventListener('resize', drawWaveforms);
+window.addEventListener('keydown', (e) => {
+  if (!state.info || !$('developer').hidden || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input[type=number],input[type=file]')) return;
+  const key = e.key.toLowerCase();
+  if (key === ' ') player.toggle();
+  else if (key === 'n') step(1);
+  else if (key === 'p') step(-1);
+  else if ('123'.includes(key) && !state.abxLive) player.setVersion(['orig', 'codec', 'diff'][key - 1]);
+  else return;
+  e.preventDefault();
+});
+$('disclaimer').textContent = DISCLAIMER;
+renderAbx();
+requestAnimationFrame(frame);

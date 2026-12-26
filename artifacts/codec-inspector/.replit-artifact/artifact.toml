@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Codec Inspector"
+description = "Offline single-file browser app that finds where lossy audio encoding may be audible and lets the listener jump to those regions and compare by ear."
+version = "1.0.0"
+id = "artifacts/codec-inspector"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24182
+
+[services.development]
+run = "pnpm --filter @workspace/codec-inspector run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/codec-inspector", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/codec-inspector/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24182"
+BASE_PATH = "/"

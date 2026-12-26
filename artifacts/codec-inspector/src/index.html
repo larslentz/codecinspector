@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codec Inspector</title>
+<style>/*STYLES*/</style>
+</head>
+<body>
+<header>
+  <h1>Codec Inspector</h1>
+  <p>Find the moments worth a listen after lossy encoding. Everything stays on this computer.</p>
+  <button id="dev-toggle" class="quiet" aria-expanded="false">Developer</button>
+</header>
+
+<main id="listener">
+  <section class="panel" id="setup">
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".wav,audio/wav">
+      <strong id="file-name">Choose a WAV file, or drop one here</strong>
+      <span>16-bit, 24-bit or 32-bit float · mono or stereo · 44.1 or 48 kHz</span>
+    </label>
+    <fieldset id="codecs"><legend>Encode as</legend></fieldset>
+    <div class="row">
+      <button id="analyze" class="primary" disabled>Analyze</button>
+      <button id="cancel" hidden>Cancel</button>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <span id="status" role="status"></span>
+    </div>
+    <ul id="errors"></ul>
+  </section>
+
+  <div id="results" hidden>
+    <section class="panel transport">
+      <div class="row">
+        <button id="prev" title="Previous (P)">Previous</button>
+        <button id="play" class="primary" title="Play or pause (Space)">Play</button>
+        <button id="next" title="Next (N)">Next</button>
+        <button id="loop" aria-pressed="true">Loop on</button>
+        <div class="segmented" role="group" aria-label="What you hear">
+          <button data-version="orig" title="Key 1">Original</button>
+          <button data-version="codec" title="Key 2">Codec</button>
+          <button data-version="diff" title="Key 3">Difference</button>
+        </div>
+        <span id="preparing" role="status" hidden>Preparing</span>
+        <span id="time" class="mono"></span>
+      </div>
+      <div class="row small">
+        <label>Start <input id="lead" type="number" min="0" max="10" step="0.5" value="1"> s before a region</label>
+        <label>Volume <input id="volume" type="range" min="0" max="100" value="80"> <output id="volume-out">80%</output></label>
+        <label id="diff-control" hidden>Difference gain <input id="diff-gain" type="range" min="1" max="32" value="1"> <output id="diff-out">×1</output></label>
+        <div class="segmented" id="clip-control" role="group" aria-label="Over full scale" hidden>
+          <button data-clip="0">Hear without clipping</button>
+          <button data-clip="1">Hear with clipping</button>
+        </div>
+      </div>
+      <p id="diff-note" class="note" hidden>Hearing this does not prove it is audible in the mix</p>
+    </section>
+
+    <section class="panel">
+      <div class="row between"><h2 id="track"></h2><span class="legend"><i></i>Worth a listen</span></div>
+      <p id="source-over" class="note" hidden>Overload peaks: Also present in your original</p>
+      <div id="scrub" title="Drag to move the cursor"><i id="grip"></i></div>
+      <div id="lanes"></div>
+    </section>
+
+    <div class="columns">
+      <section class="panel">
+        <h2>Regions</h2>
+        <div id="list"></div>
+      </section>
+      <section class="panel" id="detail">
+        <h2>Where to listen</h2>
+        <p id="detail-empty" class="note">Choose a region to see where to listen and to run a blind test.</p>
+        <div id="detail-body" hidden>
+          <p id="detail-title"></p>
+          <canvas id="map" width="640" height="260" aria-label="Time and pitch of the selected region"></canvas>
+          <h2>Blind ABX test</h2>
+          <p class="note">A is your original, B is the encoded version, X is one of the two. Do at least 16 trials.</p>
+          <div class="row">
+            <button data-abx="a">Play A</button><button data-abx="b">Play B</button><button data-abx="x">Play X</button>
+          </div>
+          <div class="row">
+            <button id="x-is-a">X is A</button><button id="x-is-b">X is B</button>
+            <button id="abx-stop" class="quiet" hidden>End test</button>
+          </div>
+          <p id="abx-status" class="mono" role="status"></p>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel row">
+      <button id="csv">Export CSV</button>
+      <button id="html">Export printable report</button>
+    </section>
+  </div>
+  <footer id="disclaimer"></footer>
+</main>
+
+<main id="developer" hidden>
+  <section class="panel">
+    <div class="row between"><h2>Self-tests</h2><button id="selftest" class="primary">Self-test</button></div>
+    <p class="note">Takes about two minutes and replaces whatever is loaded.</p>
+    <p id="test-status" role="status" class="mono"></p>
+    <table id="tests"></table>
+  </section>
+  <section class="panel"><h2>Threshold settings</h2><table id="settings"></table></section>
+  <section class="panel"><h2>Alignment delays</h2><table id="delays"></table></section>
+  <section class="panel"><h2>Measured values</h2><table id="values"></table></section>
+</main>
+
+<!--WASM-->
+<!--WORKER-->
+<!--APP-->
+</body>
+</html>
