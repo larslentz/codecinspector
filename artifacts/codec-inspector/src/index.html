@@ -28,7 +28,7 @@
     <div class="row">
       <button id="analyze" class="primary" disabled>Analyze</button>
       <button id="cancel" hidden>Cancel</button>
-      <progress id="progress" max="1" value="0" hidden></progress>
+      <progress id="progress" max="1" value="0" hidden aria-label="Audio analysis progress"></progress>
       <span id="status" role="status"></span>
     </div>
     <ul id="errors"></ul>
@@ -53,6 +53,9 @@
           <button data-version="codec" title="Key 2">Codec</button>
           <button data-version="diff" title="Key 3">Difference</button>
         </div>
+        <span id="distortion-indicator" class="distortion-indicator" title="Lights at flagged moments. Brighter means further over the analysis threshold." hidden>
+          <i aria-hidden="true"></i><span>Possible distortion</span>
+        </span>
         <span id="preparing" role="status" hidden>Preparing</span>
         <span id="time" class="mono"></span>
       </div>
@@ -71,6 +74,7 @@
     <div class="columns">
       <section class="panel">
         <h2 id="list-title">Regions</h2>
+        <p id="cutoff-note" class="note" hidden>This codec removes the very highest frequencies</p>
         <div id="list"></div>
       </section>
       <section class="panel" id="detail">

@@ -13,8 +13,41 @@ export const DESCRIPTIONS = {
   overload: 'Possible overload',
   attack: 'Possible softened attack (experimental)',
 };
+// How far over its threshold a moment has to be for the playback lamp to reach full brightness.
+const LAMP_FULL_DB = { artifact: 12, overload: 3, attack: 12 };
+const lamp = (type, excess) => Math.max(0, Math.min(1, excess / LAMP_FULL_DB[type]));
 const tables = new Map();
 const db10 = (v) => 10 * Math.log10(Math.max(v, 1e-30));
+
+const CUTOFF_DROP_DB = 3, CUTOFF_TOP_HZ = 18000;
+export const LONG_SECONDS = 30;
+const SPOT_SECONDS = 10, SPOT_APART_SECONDS = 20, SPOT_COUNT = 5;
+
+// Lowest frequency above which the long-term decoded power stays more than 3 dB under the
+// original all the way to 18 kHz, or null when there is none.
+export function findCutoff(original, decoded, df) {
+  const top = Math.min(original.length - 1, Math.floor(CUTOFF_TOP_HZ / df)), ratio = 10 ** (-CUTOFF_DROP_DB / 10);
+  let k = top;
+  while (k > 0 && decoded[k] < original[k] * ratio) k--;
+  return k === top ? null : (k + 1) * df;
+}
+
+// Up to five 10 s windows inside a long region: highest average NMR first, starts at least
+// 20 s apart, returned in time order.
+function startingSpots(region, frameDet, fs) {
+  const length = SPOT_SECONDS * fs, count = Math.round(length / HOP), sum = [0];
+  for (const v of frameDet) sum.push(sum[sum.length - 1] + Math.max(v, -300));
+  const windows = [];
+  for (let k = Math.ceil(region.start / HOP); k + count <= frameDet.length && k * HOP + length <= region.end; k++)
+    windows.push({ start: k * HOP, mean: (sum[k + count] - sum[k]) / count });
+  windows.sort((a, b) => b.mean - a.mean || a.start - b.start);
+  const chosen = [];
+  for (const w of windows) {
+    if (chosen.length === SPOT_COUNT) break;
+    if (chosen.every((c) => Math.abs(c.start - w.start) >= SPOT_APART_SECONDS * fs)) chosen.push(w);
+  }
+  return chosen.sort((a, b) => a.start - b.start).map((w) => ({ start: w.start, end: w.start + length }));
+}
 
 // Merge spans of the same type that are less than 250 ms apart.
 export function mergeSpans(spans, fs) {
@@ -39,7 +72,8 @@ export function makeDetector(fs, channels) {
   const x = Array.from({ length: channels }, () => new Float32Array(0));
   const y = Array.from({ length: channels }, () => new Float32Array(0));
 
-  const frameNmr = [], frameDet = [], frameBand = [], hot = new Map();
+  const frameNmr = [], frameBand = [], frameBands = []; // frameBands: worst channel's NMR per band
+  const longX = new Float64Array(t.bins), longY = new Float64Array(t.bins); // long-term power spectra
   let nextFrame = 0;
   const win = Math.round(SETTINGS.overWindowSeconds * fs);
   let nextWindow = 0;
@@ -54,16 +88,15 @@ export function makeDetector(fs, channels) {
   function frames() {
     for (; nextFrame * HOP + N <= length; nextFrame++) {
       const at = nextFrame * HOP - base;
-      let worst = null, det = -Infinity, band = 0;
-      const bands = new Set();
+      let worst = null;
+      const bands = new Float32Array(t.B).fill(-Infinity);
       for (let c = 0; c < channels; c++) {
         const r = nmr[c](x[c], y[c], at);
         if (!worst || r.nmr > worst.nmr) worst = { nmr: r.nmr, band: r.band };
-        if (r.det > det) { det = r.det; band = r.detBand; }
-        if (r.det > SETTINGS.artifactRunDb) for (let b = 0; b < r.cut; b++) if (r.bandNmr[b] > 0) bands.add(b);
+        for (let b = 0; b < t.B; b++) if (r.bandNmr[b] > bands[b]) bands[b] = r.bandNmr[b];
+        for (let k = 0; k < t.bins; k++) { longX[k] += r.X[k] * r.X[k]; longY[k] += r.Y[k] * r.Y[k]; }
       }
-      frameNmr.push(worst.nmr); frameDet.push(det); frameBand.push(worst.band);
-      if (bands.size) hot.set(nextFrame, [...bands]);
+      frameNmr.push(worst.nmr); frameBand.push(worst.band); frameBands.push(bands);
     }
   }
 
@@ -104,7 +137,7 @@ export function makeDetector(fs, channels) {
       }
       const sourceOver = src > 1;
       if (sourceOver) sourceOvers.push({ start: from, end: to, value: 20 * Math.log10(src), marks: [] });
-      if (flagged) overSpans.push({ start: from, end: to, value: over, sourceOver, marks: [{ start: from, end: to }] });
+      if (flagged) overSpans.push({ start: from, end: to, value: over, sourceOver, marks: [{ start: from, end: to, level: lamp('overload', over - SETTINGS.overCeilingDb) }] });
     }
   }
 
@@ -127,7 +160,7 @@ export function makeDetector(fs, channels) {
           err /= to - from;
           if (err > energy(a, from, to) && db10(err) > SETTINGS.attackFloorDb) {
             const at = onset + base;
-            attackSpans.push({ start: at - twenty, end: at + five, value: db10(err), marks: [{ start: at - twenty, end: at }] });
+            attackSpans.push({ start: at - twenty, end: at + five, value: db10(err), marks: [{ start: at - twenty, end: at, level: lamp('attack', db10(err) - db10(energy(a, from, to))) }] });
           }
         }
         p = onset + base + twenty;
@@ -153,6 +186,12 @@ export function makeDetector(fs, channels) {
 
   function finish() {
     overs(true); attacks(true);
+    // Flagging only looks at bands lying wholly below the codec's cutoff.
+    const cutoff = findCutoff(longX, longY, t.df);
+    let used = t.B;
+    while (cutoff !== null && used > 0 && t.upper[used - 1] > cutoff) used--;
+    const frameDet = frameBands.map((bands) => { let max = -Infinity; for (let b = 0; b < used; b++) if (bands[b] > max) max = bands[b]; return max; });
+    const hot = (k) => { const list = []; for (let b = 0; b < used; b++) if (frameBands[k][b] > 0) list.push(b); return list; };
     const spans = [];
     for (let i = 0; i < frameDet.length; ) {
       if (!(frameDet[i] > SETTINGS.artifactRunDb)) { i++; continue; }
@@ -160,7 +199,7 @@ export function makeDetector(fs, channels) {
       for (; j < frameDet.length && frameDet[j] > SETTINGS.artifactRunDb; j++) max = Math.max(max, frameDet[j]);
       if (j - i >= SETTINGS.artifactRunFrames || max > SETTINGS.artifactSingleDb) {
         const marks = [];
-        for (let k = i; k < j; k++) marks.push({ start: k * HOP, end: k * HOP + N, bands: hot.get(k) || [] });
+        for (let k = i; k < j; k++) marks.push({ start: k * HOP, end: k * HOP + N, bands: hot(k), level: lamp('artifact', frameDet[k] - SETTINGS.artifactRunDb) });
         spans.push({ start: i * HOP, end: Math.min(length, (j - 1) * HOP + N), value: max, marks });
       }
       i = j;
@@ -170,8 +209,9 @@ export function makeDetector(fs, channels) {
       ...mergeSpans(overSpans, fs).map((r) => ({ ...r, type: 'overload' })),
       ...mergeSpans(attackSpans, fs).map((r) => ({ ...r, type: 'attack' })),
     ].sort((a, b) => a.start - b.start);
+    for (const r of regions) if (r.end - r.start > LONG_SECONDS * fs) r.spots = startingSpots(r, frameDet, fs);
     const bandHz = Array.from(t.fc);
-    return { regions, sourceOvers: mergeSpans(sourceOvers, fs), frameNmr, frameBand, bandHz };
+    return { regions, sourceOvers: mergeSpans(sourceOvers, fs), frameNmr, frameBand, bandHz, cutoff };
   }
 
   return { push, finish };

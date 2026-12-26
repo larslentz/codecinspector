@@ -23,9 +23,13 @@ async function waveform(file, info) {
 
 const handlers = {
   async analyze({ file, codecs }) {
+    postMessage({ type: 'stage', text: 'Reading WAV metadata' });
     const info = await parseWav(file);
+    postMessage({ type: 'stage', text: 'Building waveform' });
     const peaks = await waveform(file, info);
     postMessage({ type: 'info', info, peaks }, [peaks.buffer]);
+    postMessage({ type: 'stage', text: 'Loading audio engine' });
+    await engine.prepare();
     for (let i = 0; i < codecs.length; i++) {
       const codec = codecById(codecs[i]);
       try {

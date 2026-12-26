@@ -29,7 +29,7 @@ Offline, single-file browser app that finds where lossy encoding may be audible 
 - No framework, server or network: everything (FFmpeg wasm, worker, fonts) is inlined so it opens from file://
 - `@ffmpeg/core` stays on 0.12.10: 0.13.0 ignores `wasmBinary`
 - FFmpeg runs on an enlarged stack, otherwise stereo libopus crashes
-- Bands removed by a codec low-pass (above 10 kHz) are excluded from detection only, never from the NMR self-test values
+- Each codec's cutoff comes from whole-file spectra (decoded more than 3 dB under the original up to 18 kHz); bands extending above it are excluded from artifact flagging only, never from the NMR self-test values
 
 ## Product
 
@@ -39,6 +39,7 @@ _Describe the high-level user-facing capabilities of this app once they exist._
 
 - Follow the Codec Inspector spec exactly; never change self-test expected values or thresholds to make a test pass
 - The listener view and exports never show dB amounts, severity or flag counts
+- Exception requested by the user: the playback lamp's brightness follows how far a flagged moment is over threshold (no numbers shown)
 
 ## Gotchas
 

@@ -52,6 +52,7 @@ export function makeEngine(wasmBinary) {
     }
   }
   return {
+    async prepare() { await load(); },
     async encode(channels, fs, codec) {
       const ch = channels.length, n = channels[0].length;
       const pcm = new Float32Array((n + TAIL_PAD) * ch);

@@ -61,15 +61,19 @@ function reset() {
 }
 
 function setRunning(on) {
-  $('cancel').hidden = $('progress').hidden = !on;
+  $('cancel').hidden = !on;
+  $('progress').hidden = !on && engineReady;
   $('analyze').disabled = on || !state.file || !engineReady;
 }
 
-function analyze(file, codecs) {
+async function analyze(file, codecs) {
   reset();
   state.file = file;
   setRunning(true);
-  $('progress').value = 0; $('status').textContent = 'Reading the file';
+  $('progress').removeAttribute('value');
+  $('status').textContent = 'Reading the file';
+  // Let the status and indeterminate meter paint before decoding the embedded WASM.
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const worker = (state.running = startWorker());
   return new Promise((resolve) => {
     const finish = (text) => { worker.terminate(); state.running = null; setRunning(false); $('status').textContent = text; resolve(); };
@@ -81,6 +85,8 @@ function analyze(file, codecs) {
         player.load(data.info, new ClipStore(requestClip, wantedRanges, data.info.channels));
       } else if (data.type === 'progress') {
         $('progress').value = data.value; $('status').textContent = `Analyzing ${codecLabel(data.codec)}`;
+      } else if (data.type === 'stage') {
+        $('progress').removeAttribute('value'); $('status').textContent = data.text;
       } else if (data.type === 'codec') addResult(data);
       else if (data.type === 'done') finish('Analysis complete');
       else if (data.type === 'error') { $('errors').append(el('li', { textContent: data.message })); finish(''); }
@@ -110,22 +116,25 @@ function addResult({ codec, result, error, alignment }) {
 // ---------- regions ----------
 const allRegions = () => state.codecs.flatMap((c) => state.results[c].regions);
 const leadSamples = () => Math.round(Math.max(0, Number($('lead').value) || 0) * state.info.sampleRate);
+// r.spot is one of a long region's starting places; without it the whole region loops.
 function loopFor(r) {
-  return { a: Math.max(0, r.start - leadSamples()), b: Math.min(state.info.frames, r.end + Math.round(TAIL * state.info.sampleRate)) };
+  const { start, end } = r.spot || r;
+  return { a: Math.max(0, start - leadSamples()), b: Math.min(state.info.frames, end + Math.round(TAIL * state.info.sampleRate)) };
 }
 // What to prepare, nearest the cursor first.
 function wantedRanges() {
   const fs = state.info.sampleRate, cursor = player.position();
   return allRegions()
+    .flatMap((r) => [r, ...(r.spots || []).map((spot) => ({ ...r, spot }))])
     .map((r) => {
       const { a, b } = loopFor(r);
-      return { codec: r.codec, from: a, to: Math.min(state.info.frames, b + AFTER * fs, a + MAX_CLIP * fs), distance: Math.abs(r.start - cursor) + (r.codec === player.codec ? 0 : fs) };
+      return { codec: r.codec, from: a, to: Math.min(state.info.frames, b + AFTER * fs, a + MAX_CLIP * fs), distance: Math.abs((r.spot || r).start - cursor) + (r.codec === player.codec ? 0 : fs) };
     })
     .sort((a, b) => a.distance - b.distance);
 }
 
 function playRegion(r) {
-  if (state.selected?.key !== r.key) endAbx();
+  if (state.selected?.key !== r.key || state.selected?.spot?.start !== r.spot?.start) endAbx();
   state.selected = r;
   state.unplayed = false;
   if (!state.abxLive) player.version = 'codec';
@@ -152,6 +161,7 @@ function step(direction) {
 }
 
 // ---------- rendering ----------
+const headline = (r) => (r.spots ? 'Throughout this section' : 'Worth a listen');
 const clock = (samples, fs = state.info.sampleRate) => {
   const hundredths = Math.round((samples / fs) * 100);
   return `${Math.floor(hundredths / 6000)}:${((hundredths % 6000) / 100).toFixed(2).padStart(5, '0')}`;
@@ -173,9 +183,9 @@ function renderLanes() {
     const regions = state.results[codec].regions;
     // Shorter marks go on top so none is hidden.
     for (const r of [...regions].sort((a, b) => b.end - b.start - (a.end - a.start))) {
-      const mark = el('button', { className: 'mark', textContent: 'Worth a listen', title: `Worth a listen · ${clock(r.start)}–${clock(r.end)}` });
+      const mark = el('button', { className: 'mark', textContent: headline(r), title: `${headline(r)} · ${clock(r.start)}–${clock(r.end)}` });
       mark.dataset.key = r.key;
-      mark.setAttribute('aria-label', `Worth a listen, ${DESCRIPTIONS[r.type]}, ${clock(r.start)} to ${clock(r.end)}`);
+      mark.setAttribute('aria-label', `${headline(r)}, ${DESCRIPTIONS[r.type]}, ${clock(r.start)} to ${clock(r.end)}`);
       // Short regions get a minimum size, centred on their true time so the cursor crosses the box.
       const width = `max(10px, ${(100 * (r.end - r.start)) / frames}%)`;
       mark.style.width = width;
@@ -241,12 +251,19 @@ function renderList() {
     const item = el('button', { className: 'item' },
       el('span', { className: 'mono', textContent: `${clock(r.start)} – ${clock(r.end)}` }),
       el('span', { textContent: `${c.name} ${c.bitrate} · ${DESCRIPTIONS[r.type]}` }),
-      el('small', { textContent: `Worth a listen${r.sourceOver ? ' · Also present in your original' : ''}` }));
+      el('small', { textContent: `${headline(r)}${r.sourceOver ? ' · Also present in your original' : ''}` }));
     item.dataset.key = r.key;
     item.onclick = () => playRegion(r);
     items.push(item);
+    if (r.spots) items.push(el('div', { className: 'spots' }, el('span', { textContent: 'Good places to start' }), ...r.spots.map((spot) => {
+      const button = el('button', { className: 'spot mono', textContent: `${clock(spot.start)} – ${clock(spot.end)}` });
+      button.dataset.spot = `${r.key}@${spot.start}`;
+      button.onclick = () => playRegion({ ...r, spot });
+      return button;
+    })));
   }
   if (!regions.length) items.push(el('p', { className: 'note', textContent: 'No regions flagged for this codec' }));
+  $('cutoff-note').hidden = state.results[codec]?.cutoff == null;
   $('list').replaceChildren(...items);
   $('list').scrollTop = 0;
 }
@@ -254,11 +271,13 @@ function renderList() {
 function renderSelection() {
   const r = state.selected;
   for (const n of document.querySelectorAll('[data-key]')) n.classList.toggle('selected', n.dataset.key === r?.key);
+  const spot = r?.spot && `${r.key}@${r.spot.start}`;
+  for (const n of document.querySelectorAll('[data-spot]')) n.setAttribute('aria-pressed', n.dataset.spot === spot);
   $('detail-empty').hidden = !!r; $('detail-body').hidden = !r;
   $('detail-heading').textContent = player.codec ? `Where to listen · ${codecLabel(player.codec)}` : 'Where to listen';
   $('detail-empty').textContent = 'No regions flagged for this codec';
   if (r) {
-    $('detail-title').textContent = `${codecLabel(r.codec)} · ${clock(r.start)} – ${clock(r.end)} · ${DESCRIPTIONS[r.type]}${r.sourceOver ? ' · Also present in your original' : ''}`;
+    $('detail-title').textContent = `${codecLabel(r.codec)} · ${clock(r.start)} – ${clock(r.end)} · ${DESCRIPTIONS[r.type]}${r.spots ? ' · Throughout this section' : ''}${r.sourceOver ? ' · Also present in your original' : ''}`;
     drawMap();
   }
   renderAbx();
@@ -283,6 +302,7 @@ function drawMap() {
   g.fillStyle = '#7182ad';
   const bands = state.results[r.codec].bandHz;
   for (const m of r.marks) {
+    if (m.end <= a || m.start >= b) continue;
     const w = Math.max(2, x(m.end) - x(m.start));
     if (r.type !== 'artifact') g.fillRect(x(m.start), top, w, height);
     else for (const band of m.bands) { const z = bark(bands[band]); g.fillRect(x(m.start), y(z + 0.14), w, Math.max(2, y(z - 0.14) - y(z + 0.14))); }
@@ -329,6 +349,36 @@ function renderTransport() {
   if (player.error) $('status').textContent = 'That audio could not be prepared.';
 }
 
+// Brightness of the flagged moment under the playhead, or 0 when there is none.
+function lampLevel(regions, pos) {
+  let level = 0;
+  for (const r of regions) {
+    if (pos < r.start || pos >= r.end) continue;
+    for (const m of r.marks) {
+      // Analysis frames overlap by half, so each one speaks for its middle half.
+      const edge = r.type === 'artifact' ? (m.end - m.start) / 4 : 0;
+      if (pos >= m.start + edge && pos < m.end - edge) level = Math.max(level, 0.25 + 0.75 * m.level);
+    }
+  }
+  return level;
+}
+// Very short moments would be invisible, so the lamp fades out instead of switching off.
+const LAMP_FADE_MS = 150;
+let glow = 0, glowAt = 0;
+
+function updateDistortionIndicator(pos) {
+  const indicator = $('distortion-indicator');
+  const regions = state.results[player.codec]?.regions;
+  const visible = player.playing && !player.preparing && !player.waiting
+    && player.version === 'codec' && !state.abxLive && !!regions;
+  if (indicator.hidden === visible) indicator.hidden = !visible;
+  const now = performance.now();
+  glow = visible ? Math.max(lampLevel(regions, pos), glow - (now - glowAt) / LAMP_FADE_MS) : 0;
+  glowAt = now;
+  indicator.classList.toggle('on', glow > 0);
+  indicator.style.setProperty('--level', glow.toFixed(2));
+}
+
 function frame() {
   if (state.info) {
     const pos = player.position(), percent = (100 * pos) / state.info.frames;
@@ -336,6 +386,7 @@ function frame() {
     $('grip').style.left = `${percent}%`;
     $('time').textContent = `${clock(pos)} / ${clock(state.info.frames)}`;
     if (state.selected) drawMap();
+    updateDistortionIndicator(pos);
   }
   requestAnimationFrame(frame);
 }
@@ -549,5 +600,6 @@ function engineLoaded() {
 setRunning(false);
 $('selftest').disabled = true;
 $('status').textContent = LOADING;
+$('progress').removeAttribute('value');
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', engineLoaded);
 else engineLoaded();

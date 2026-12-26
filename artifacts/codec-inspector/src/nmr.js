@@ -21,11 +21,12 @@ export function makeTables(fs) {
   }
   const z0 = toBark(80), z1 = toBark(18000);
   const B = Math.ceil((z1 - z0) / STEP);
-  const zc = new Float64Array(B), fc = new Float64Array(B), overlap = [];
+  const zc = new Float64Array(B), fc = new Float64Array(B), upper = new Float64Array(B), overlap = [];
   for (let b = 0; b < B; b++) {
     const lo = z0 + b * STEP, hi = Math.min(z1, lo + STEP);
     zc[b] = (lo + hi) / 2; fc[b] = toHz(zc[b]);
     const fl = toHz(lo), fh = toHz(hi), list = [];
+    upper[b] = fh;
     for (let k = Math.max(0, Math.floor(fl / df - 0.5)); k < bins && (k - 0.5) * df < fh; k++) {
       const share = (Math.min(fh, (k + 0.5) * df) - Math.max(fl, (k - 0.5) * df)) / df;
       if (share > 0) list.push([k, share]);
@@ -41,7 +42,7 @@ export function makeTables(fs) {
   }
   // Downward slope (27 dB/Bark) does not depend on level.
   const down = Array.from({ length: B }, (_, j) => Float64Array.from({ length: j }, (_, b) => 10 ** ((27 * (zc[b] - zc[j])) / 10)));
-  return { fs, window, G, bins, df, WG, B, zc, fc, overlap, Ein, decay, offset, down, fft: makeFFT(N) };
+  return { fs, window, G, bins, df, WG, B, zc, fc, upper, overlap, Ein, decay, offset, down, fft: makeFFT(N) };
 }
 
 export function magnitudes(t, x, start, out, re, im) {
@@ -97,13 +98,6 @@ export function makeChannelNmr(t) {
       nmr[b] = 10 * Math.log10(Math.max(Pn[b], 1e-12) / mask);
       if (nmr[b] > max) { max = nmr[b]; band = b; }
     }
-
-    // Detection only: top-end bands the codec simply removed are lost bandwidth, not distortion.
-    let cut = B;
-    while (cut > 0 && t.fc[cut - 1] > 10000 && (Ey[cut - 1] <= 0.25 * Ex[cut - 1] || (Ex[cut - 1] < t.Ein[cut - 1] && Ey[cut - 1] < t.Ein[cut - 1]))) cut--;
-    if (cut < B) cut = Math.max(0, cut - 1); // the filter's transition band
-    let det = -Infinity, detBand = 0;
-    for (let b = 0; b < cut; b++) if (nmr[b] > det) { det = nmr[b]; detBand = b; }
-    return { nmr: max, band, det, detBand, bandNmr: nmr, cut };
+    return { nmr: max, band, bandNmr: nmr, X, Y };
   };
 }
