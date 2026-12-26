@@ -132,6 +132,17 @@ export async function runWorkerTests(engine, report, status) {
 
 // Click-to-listen and export tests. Run on the page, with a test file that is sure to be flagged.
 export async function runUiTests(app, report, status) {
+  // These checks are defined for a 1 s lead-in: use it for the test, then give the user's setting back.
+  const lead = document.getElementById('lead'), chosen = lead.value;
+  lead.value = '1';
+  try {
+    await listenerTests(app, report, status);
+  } finally {
+    lead.value = chosen;
+  }
+}
+
+async function listenerTests(app, report, status) {
   const { state, player, analyze, exportCsv, exportHtml } = app;
   const row = (name, expected, measured, pass) => report({ name, expected, measured, pass });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
