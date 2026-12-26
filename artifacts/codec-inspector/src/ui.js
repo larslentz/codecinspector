@@ -441,8 +441,13 @@ async function selfTest() {
 // ---------- wiring ----------
 function chooseFile(file) {
   if (!file) return;
+  if (!/\.wav(e)?$/i.test(file.name) && !/audio\/(wav|x-wav)/i.test(file.type)) {
+    $('status').textContent = 'Choose a WAV file.';
+    return;
+  }
   reset(); state.file = file; setRunning(false);
   $('file-name').textContent = file.name;
+  $('status').textContent = 'WAV ready to analyze';
 }
 $('codecs').append(...CODECS.map((c) => el('label', {}, el('input', { type: 'checkbox', value: c.id, checked: DEFAULTS.includes(c.id) }), ` ${c.name} ${c.bitrate}`)));
 $('file').onchange = (e) => {
@@ -453,14 +458,38 @@ $('file').onchange = (e) => {
   input.value = '';
   chooseFile(file);
 };
-for (const type of ['dragenter', 'dragover', 'dragleave', 'drop'])
-  $('drop').addEventListener(type, (e) => {
-    e.preventDefault();
-    $('drop').classList.toggle('over', type === 'dragenter' || type === 'dragover');
-    if (type === 'drop') chooseFile(e.dataTransfer.files[0]);
-  });
-window.addEventListener('dragover', (e) => e.preventDefault());
-window.addEventListener('drop', (e) => e.preventDefault());
+$('choose-file').onclick = () => {
+  const input = $('file');
+  try {
+    if (typeof input.showPicker === 'function') input.showPicker();
+    else input.click();
+  } catch {
+    // Some embedded browsers reject showPicker(); use the user-gesture click fallback.
+    input.click();
+  }
+};
+const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+window.addEventListener('dragenter', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  $('drop').classList.add('over');
+});
+window.addEventListener('dragover', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  $('drop').classList.add('over');
+});
+window.addEventListener('dragleave', (e) => {
+  if (!hasFiles(e)) return;
+  if (e.relatedTarget === null) $('drop').classList.remove('over');
+});
+window.addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  $('drop').classList.remove('over');
+  chooseFile(e.dataTransfer?.files?.[0]);
+});
 $('analyze').onclick = () => {
   const codecs = [...$('codecs').querySelectorAll('input:checked')].map((i) => i.value);
   if (!codecs.length) { $('status').textContent = 'Choose at least one codec.'; return; }
