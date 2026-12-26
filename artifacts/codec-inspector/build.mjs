@@ -1,6 +1,6 @@
 // Builds one self-contained dist/index.html that works from file://.
 import { build } from 'esbuild';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -40,8 +40,10 @@ export async function buildApp() {
   };
   for (const [key, value] of Object.entries(parts)) html = html.replace(key, () => value);
   await mkdir(at('dist', 'public'), { recursive: true });
-  await writeFile(at('dist', 'index.html'), html);
-  await writeFile(at('dist', 'public', 'index.html'), html); // what publishing serves
+  // Write then rename, so a reader never sees a half-written page when two builds overlap.
+  const publish = async (target) => { await writeFile(`${target}.${process.pid}`, html); await rename(`${target}.${process.pid}`, target); };
+  await publish(at('dist', 'index.html'));
+  await publish(at('dist', 'public', 'index.html')); // what publishing serves
   return html.length;
 }
 

@@ -180,7 +180,7 @@ async function listenerTests(app, report, status) {
   const shown = [document.getElementById('listener').textContent, ...attributes].join(' ');
   const banned = /\bdB(FS|TP)?\b|\bNMR\b|\bLUFS\b|severity|\b\d+\s+(flags?|regions?|issues?)\b/i;
   for (const [name, text] of [['listener view', shown], ['CSV export', exportCsv()], ['HTML export', exportHtml()]]) {
-    const found = text.match(banned);
+    const found = text.replace(/url\(data:font\/woff2;base64,[^)]*\)/g, '').match(banned); // font bytes are not wording
     row(`No amounts, severity or flag count: ${name}`, 'none', found ? `found "${found[0]}"` : 'none', !found);
   }
 }

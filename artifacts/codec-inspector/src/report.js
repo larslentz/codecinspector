@@ -14,8 +14,10 @@ export function buildCsv(rows) {
   return [HEADERS, ...rows, [DISCLAIMER]].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
-export function buildHtml(title, rows, empty) {
+// fontCss carries the embedded @font-face rules, so the report looks the same on any computer.
+export function buildHtml(title, rows, empty, fontCss = '') {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+${fontCss}
 body{font:14px/1.5 Figtree,system-ui,sans-serif;color:#1f2a2e;margin:32px}table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #ccd3d6}td:nth-child(-n+2){font-family:'Space Mono',monospace}</style></head><body>
 <h1>${esc(title)}</h1><p>${esc(DISCLAIMER)}</p>

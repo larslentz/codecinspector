@@ -387,7 +387,7 @@ function exportRows() {
     .map((r) => { const c = codecById(r.codec); return [clock(r.start), clock(r.end), c.name, c.bitrate, DESCRIPTIONS[r.type], abxResult(r.key)]; });
 }
 const exportCsv = () => buildCsv(exportRows());
-const exportHtml = () => buildHtml(reportName(state.file.name, 'html').replace('.html', ''), exportRows(), state.codecs.filter((c) => !state.results[c].regions.length).map(codecLabel));
+const exportHtml = () => buildHtml(reportName(state.file.name, 'html').replace('.html', ''), exportRows(), state.codecs.filter((c) => !state.results[c].regions.length).map(codecLabel), document.querySelector('style').textContent.match(/@font-face\{[^}]*\}/g).join('\n'));
 function download(name, type, text) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   el('a', { href: url, download: name }).click();
