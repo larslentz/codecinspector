@@ -138,14 +138,12 @@ export function createPanel({ state, player, startWorker }) {
     $('over-source').hidden = !(held > 0 && heldSource);
     inputMeter(from, pos);
 
-    const attack = result.regions.some((r) => r.type === 'attack' && pos >= r.start && pos < r.end);
+    // Describes the whole file for this codec, so it does not change as the playhead moves.
     setText($('panel-status'), player.error ? 'That audio could not be prepared.'
       : state.safeError ? 'The safe level could not be worked out.'
       : state.running || state.safeWorker ? 'Analyzing'
       : player.preparing ? 'Preparing'
-      : over > 0 ? 'Possible overload: lowering the level may help'
-      : masking || attack ? 'Worth a listen: caused by the codec, not your level'
-      : hasOverload(result) ? 'Ready'
+      : hasOverload(result) ? 'Possible overload: lowering the level may help'
       : 'No overloads found');
     renderSafe();
   }

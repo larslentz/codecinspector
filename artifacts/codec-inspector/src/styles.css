@@ -26,7 +26,7 @@ progress{width:240px;height:12px;accent-color:var(--accent)}#status{min-width:12
 .legend i{display:inline-block;width:14px;height:10px;background:var(--region);border-radius:2px;margin-right:6px}
 /* Playback and indicators stay on screen together, where the window is big enough to spare the room. */
 @media(min-width:800px) and (min-height:700px){#dock{position:sticky;top:0;bottom:0;z-index:5;background:var(--bg)}#dock .panel{margin-bottom:6px;padding:10px 16px}}
-#panel-status{margin:0 0 6px;font-weight:600}.meters{display:grid;grid-template-columns:auto minmax(150px,1fr) minmax(180px,1.3fr);gap:8px 28px;align-items:start}@media(max-width:700px){.meters{grid-template-columns:1fr}}
+#panel-status{margin:0 0 2px;font-weight:600}#listen-note{margin:0 0 8px}.meters{display:grid;grid-template-columns:auto minmax(150px,1fr) minmax(180px,1.3fr);gap:8px 28px;align-items:start}@media(max-width:700px){.meters{grid-template-columns:1fr}}
 .meter{display:flex;flex-direction:column;gap:4px;font-size:13px}.meter-help{max-width:300px}.meter-name{color:var(--soft)}.meter small{color:var(--soft);font-size:12px}
 .light{display:inline-block;width:12px;height:12px;border:1px solid #9ba3a1;border-radius:50%;background:#e4e5e1;padding:0;flex:none}.light.main{width:20px;height:20px}
 .light.on{background:#f08c00;border-color:#a96b08;box-shadow:0 0 7px #f0a020}
