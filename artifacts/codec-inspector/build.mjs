@@ -34,6 +34,7 @@ export async function buildApp() {
   let html = await readFile(at('src', 'index.html'), 'utf8');
   const parts = {
     '/*STYLES*/': css,
+    '<!--LAST-UPDATED-->': `<small>Last updated: ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' }).format(new Date())}</small>`,
     '<!--WORKER-->': `<script type="text/plain" id="worker-source">${inline(worker)}</script>`,
     '<!--WASM-->': `<script type="application/octet-stream" id="ffmpeg-wasm">${wasm}</script>`,
     '<!--APP-->': `<script>${inline(app)}</script>`,
