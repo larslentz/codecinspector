@@ -2,7 +2,7 @@
 import { LIGHT_EDGES_HZ } from './detect.js';
 import { HOP } from './nmr.js';
 
-const UPDATE_MS = 95, MASK_HOLD_MS = 300, BAR_HOLD_MS = 2000, BAR_FULL_DB = 9;
+const UPDATE_MS = 95, HOLD_MS = 300, BAR_HOLD_MS = 2000, BAR_FULL_DB = 9;
 const $ = (id) => document.getElementById(id);
 const hz = (f) => (f < 1000 ? `${Math.round(f)} Hz` : `${(f / 1000).toFixed(1)} kHz`);
 const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
@@ -26,10 +26,10 @@ export function createPanel({ state, player, startWorker }) {
     return node;
   });
 
-  let codec = null, lastPos = null, lastUpdate = 0, latched = false, held = 0, heldAt = 0, heldSource = false;
+  let codec = null, lastPos = null, lastUpdate = 0, overAt = -Infinity, held = 0, heldAt = 0, heldSource = false;
   let maskAt = Array(9).fill(-Infinity);
   // A jump starts the holds and the over light afresh, so the panel shows the new place and not the old one.
-  function resetHolds() { latched = false; lastPos = null; lastUpdate = 0; held = 0; heldAt = 0; heldSource = false; maskAt.fill(-Infinity); }
+  function resetHolds() { overAt = -Infinity; lastPos = null; lastUpdate = 0; held = 0; heldAt = 0; heldSource = false; maskAt.fill(-Infinity); }
 
   function light(node, on, label) {
     node.classList.toggle('on', on);
@@ -37,12 +37,12 @@ export function createPanel({ state, player, startWorker }) {
     if (node.title !== text) { node.title = text; node.setAttribute('aria-label', text); }
   }
 
-  function renderOverLight() {
+  function renderOverLight(on) {
     const node = $('over-light');
-    node.classList.toggle('on', latched);
-    node.title = latched ? 'Over detected. Click to clear.' : 'No over';
+    node.classList.toggle('on', on);
+    node.title = on ? 'Over at the playhead' : 'No over at the playhead';
     node.setAttribute('aria-label', node.title);
-    setText($('over-text'), latched ? 'Over' : 'No over');
+    setText($('over-text'), on ? 'Over' : 'No over');
   }
 
   function inputMeter(from, to) {
@@ -103,7 +103,7 @@ export function createPanel({ state, player, startWorker }) {
 
   // ---------- live values ----------
   function update(pos, now = performance.now()) {
-    if (player.codec !== codec) { codec = player.codec; latched = false; resetHolds(); renderOverLight(); }
+    if (player.codec !== codec) { codec = player.codec; resetHolds(); renderOverLight(false); }
     else if (now - lastUpdate < UPDATE_MS) return;
     lastUpdate = now;
     const result = state.results[codec];
@@ -118,7 +118,7 @@ export function createPanel({ state, player, startWorker }) {
     for (let k = frame(from); k <= frame(pos); k++) bits |= result.lights[k] || 0;
     lights.forEach((node, i) => {
       if (bits & (1 << i)) maskAt[i] = now;
-      light(node, now - maskAt[i] < MASK_HOLD_MS, node.dataset.range);
+      light(node, now - maskAt[i] < HOLD_MS, node.dataset.range);
     });
     const masking = lights.some((node) => node.classList.contains('on'));
     light(main, masking, 'All ranges');
@@ -130,9 +130,9 @@ export function createPanel({ state, player, startWorker }) {
       over = Math.max(over, result.overDb[w]);
       source ||= !!result.sourceOver[w];
     }
-    if (over > 0) latched = true;
+    if (over > 0) overAt = now;
     if (over >= held || now - heldAt > BAR_HOLD_MS) { held = over; heldAt = now; heldSource = source; }
-    renderOverLight();
+    renderOverLight(now - overAt < HOLD_MS); // a brief hold, so a 50 ms over can be seen
     $('over-bar').style.width = `${(100 * Math.min(1, held / BAR_FULL_DB)).toFixed(1)}%`;
     $('over-bar').parentElement.title = held > 0 ? 'Decoded peak is over full scale' : 'No over';
     $('over-source').hidden = !(held > 0 && heldSource);
@@ -150,12 +150,11 @@ export function createPanel({ state, player, startWorker }) {
     renderSafe();
   }
 
-  $('over-light').onclick = () => { latched = false; renderOverLight(); };
   $('safe').onclick = findSafe;
 
   return {
     update,
     resetHolds,
-    reset() { stopSearch(); codec = null; latched = false; resetHolds(); renderOverLight(); $('safe-result').textContent = $('safe-all').textContent = ''; $('panel-status').textContent = 'Ready'; },
+    reset() { stopSearch(); codec = null; resetHolds(); renderOverLight(false); $('safe-result').textContent = $('safe-all').textContent = ''; $('panel-status').textContent = 'Ready'; },
   };
 }

@@ -41,6 +41,7 @@ _Describe the high-level user-facing capabilities of this app once they exist._
 - The listener view and exports never show dB amounts, severity or flag counts
 - Exception requested by the user: the playback lamp's brightness follows how far a flagged moment is over threshold (no numbers shown)
 - Exception requested by the user: "Find safe level" shows dB amounts on screen after a click; never put them in exports
+- The panel's Over light follows the playhead with a brief hold; it must not stay latched (user changed the original spec)
 - Never change NMR formulas, detection thresholds or existing self-tests when adding features
 
 ## Gotchas
