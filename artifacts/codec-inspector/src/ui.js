@@ -409,11 +409,10 @@ let glow = 0, glowAt = 0;
 function updateDistortionIndicator(pos) {
   const indicator = $('distortion-indicator');
   const regions = state.results[player.codec]?.regions;
-  const visible = player.playing && !player.preparing && !player.waiting
+  const live = player.playing && !player.preparing && !player.waiting
     && player.version === 'codec' && !state.abxLive && !!regions;
-  if (indicator.hidden === visible) indicator.hidden = !visible;
   const now = performance.now();
-  glow = visible ? Math.max(lampLevel(regions, pos), glow - (now - glowAt) / LAMP_FADE_MS) : 0;
+  glow = live ? Math.max(lampLevel(regions, pos), glow - (now - glowAt) / LAMP_FADE_MS) : 0;
   glowAt = now;
   indicator.classList.toggle('on', glow > 0);
   indicator.style.setProperty('--level', glow.toFixed(2));

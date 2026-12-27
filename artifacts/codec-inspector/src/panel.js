@@ -138,13 +138,9 @@ export function createPanel({ state, player, startWorker }) {
     $('over-source').hidden = !(held > 0 && heldSource);
     inputMeter(from, pos);
 
-    // Describes the whole file for this codec, so it does not change as the playhead moves.
     setText($('panel-status'), player.error ? 'That audio could not be prepared.'
       : state.safeError ? 'The safe level could not be worked out.'
-      : state.running || state.safeWorker ? 'Analyzing'
-      : player.preparing ? 'Preparing'
-      : hasOverload(result) ? 'Possible overload: lowering the level may help'
-      : 'No overloads found');
+      : player.playing ? 'Active' : 'Ready');
     renderSafe();
   }
 

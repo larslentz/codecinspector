@@ -54,12 +54,13 @@
           <button data-version="codec" title="Key 2">Codec</button>
           <button data-version="diff" title="Key 3">Difference</button>
         </div>
-        <span id="distortion-indicator" class="distortion-indicator" title="Lights at flagged moments. Brighter means further over the analysis threshold." hidden>
+        <span id="distortion-indicator" class="distortion-indicator" title="Lights at flagged moments. Brighter means further over the analysis threshold.">
           <i aria-hidden="true"></i><span>Possible distortion</span>
         </span>
         <span id="preparing" role="status" hidden>Preparing</span>
         <span id="time" class="mono"></span>
       </div>
+      <p class="note">Possible distortion lamp: lights during Codec playback when the playhead is on a moment worth a listen, including a possible overload. Brighter means the analysis flagged it more strongly. It is not proof that you will hear it.</p>
       <div class="row small">
         <label>Start <input id="lead" type="number" min="0" max="10" step="0.5" value="1"> s before a region</label>
         <label>Volume <input id="volume" type="range" min="0" max="100" value="80"> <output id="volume-out">80%</output></label>
