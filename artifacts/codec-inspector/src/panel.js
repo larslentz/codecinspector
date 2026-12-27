@@ -28,8 +28,8 @@ export function createPanel({ state, player, startWorker }) {
 
   let codec = null, lastPos = null, lastUpdate = 0, latched = false, held = 0, heldAt = 0, heldSource = false;
   let maskAt = Array(9).fill(-Infinity);
-  // A jump starts the holds afresh, so the panel shows the new place and not the old one.
-  function resetHolds() { lastPos = null; lastUpdate = 0; held = 0; heldAt = 0; heldSource = false; maskAt.fill(-Infinity); }
+  // A jump starts the holds and the over light afresh, so the panel shows the new place and not the old one.
+  function resetHolds() { latched = false; lastPos = null; lastUpdate = 0; held = 0; heldAt = 0; heldSource = false; maskAt.fill(-Infinity); }
 
   function light(node, on, label) {
     node.classList.toggle('on', on);
